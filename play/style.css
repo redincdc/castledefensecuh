@@ -183,6 +183,20 @@ body.modal-open {
     cursor: crosshair;
     background: #d3d3d3;
     max-width: 100%;
+    touch-action: none; /* v5.29: a finger on the board places a tower instead of scrolling */
+}
+
+button:focus-visible, #playerNameInput:focus-visible, #bugMessage:focus-visible {
+    outline: 2px solid #FFD700;
+    outline-offset: 2px;
+}
+
+.bug-status {
+    min-height: 1.2em;
+    margin: 6px 0 0;
+    color: #ffb4a8;
+    font-size: 14px;
+    text-align: center;
 }
 
 .controls {

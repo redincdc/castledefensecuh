@@ -353,8 +353,12 @@
     const hover = { x: -1, y: -1, inside: false };
     function bindHover(canvas) {
         if (canvas._cdcHover) return; canvas._cdcHover = true;
-        canvas.addEventListener('mousemove', e => { const r = canvas.getBoundingClientRect(); hover.x = (e.clientX - r.left) * canvas.width / r.width; hover.y = (e.clientY - r.top) * canvas.height / r.height; hover.inside = true; });
+        const aim = e => { const r = canvas.getBoundingClientRect(); hover.x = (e.clientX - r.left) * canvas.width / r.width; hover.y = (e.clientY - r.top) * canvas.height / r.height; hover.inside = true; };
+        canvas.addEventListener('mousemove', aim);
+        canvas.addEventListener('pointermove', aim);
         canvas.addEventListener('mouseleave', () => { hover.inside = false; });
+        canvas.addEventListener('pointerup', e => { if (e.pointerType && e.pointerType !== 'mouse') hover.inside = false; });
+        canvas.addEventListener('pointercancel', () => { hover.inside = false; });
     }
     function costOf(type) {
         const k = TOWER_CONFIG_KEYS[type];

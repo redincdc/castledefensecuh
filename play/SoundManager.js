@@ -66,6 +66,15 @@ class SoundManager {
             'audio/music/better-days.mp3',
         ]);
         this._preloadClips();
+        this._armMusicGesture();
+    }
+
+    // v5.29: the menu used to set the music src during boot, so the 4-minute track downloaded
+    // even though autoplay was going to fail until the first tap. Wait for that tap.
+    _armMusicGesture() {
+        if (this._gestureBound || !window) return;
+        this._gestureBound = () => { this._cdcHeardGesture = true; };
+        ['pointerdown', 'keydown', 'touchend'].forEach(ev => window.addEventListener(ev, this._gestureBound, { passive: true, capture: true }));
     }
 
     // Decode every clip once up front so playback never has to wait on a
@@ -1395,7 +1404,7 @@ class SoundManager {
             return this.bgMusicAudio;
         }
         const audio = new Audio();
-        audio.preload = 'auto';
+        audio.preload = 'none';
         audio.loop = false;
         this._musicTimeUpdateBound = () => this._onMusicTimeUpdate();
         audio.addEventListener('timeupdate', this._musicTimeUpdateBound);
@@ -1501,6 +1510,10 @@ class SoundManager {
 
     async playMusic(src, targetVol = this.musicTargetVolume(), fadeInMs = 2500) {
         if (!this.musicEnabled || !src) return false;
+        if (!this._cdcHeardGesture) {
+            this._attachAutoplayResumeListener();
+            return false;
+        }
 
         const audio = this._ensureMusicElement();
         const alreadyThisTrack = this.currentMusicPath === src && audio;

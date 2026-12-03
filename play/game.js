@@ -174,6 +174,24 @@ class GameScene {
             }
         });
 
+        document.addEventListener('keydown', (e) => {
+            if (e.key !== 'Escape') return;
+            const bug = document.getElementById('bugModalOverlay');
+            if (bug && bug.style.display === 'flex') { bug.style.display = 'none'; return; }
+            const confirmOv = document.getElementById('confirmModalOverlay');
+            if (confirmOv && confirmOv.style.display === 'flex') { confirmOv.style.display = 'none'; return; }
+            const settings = document.getElementById('settingsPopup');
+            if (settings && settings.style.display === 'flex') { this.closeSettingsMenu(); return; }
+            const board = document.getElementById('leaderboardPopup');
+            if (board && board.style.display === 'flex') { this.closeLeaderboard(); return; }
+            const logView = document.getElementById('logViewerPopup');
+            if (logView && logView.style.display === 'flex') { this.closeLogViewer(); return; }
+            if (this.gameStateManager && this.gameStateManager.isPlaying && !this.gameStateManager.gameOverTriggered) {
+                if (this.gameStateManager.isPaused) this.resume();
+                else this.togglePause();
+            }
+        });
+
         GameLogger.info("Event listeners setup complete.");
     }
 
@@ -186,9 +204,9 @@ class GameScene {
             hudHighScore: document.getElementById('hudHighScore'),
         };
 
-        // Initialize HUD High Score from storage
-        const best = parseInt(localStorage.getItem('td_personal_best') || 0);
-        if (this._el.hudHighScore) this._el.hudHighScore.textContent = this._formatTime(best);
+        // Initialize HUD High Score from storage. v5.29: clock time, not the composite score.
+        const bestSecs = parseInt(localStorage.getItem('td_personal_best_secs') || '-1', 10);
+        if (this._el.hudHighScore) this._el.hudHighScore.textContent = bestSecs >= 0 ? this._formatTime(bestSecs) : '--';
 
         this.gameStateManager.on('goldChanged', gold => {
             if (this._el.gold) this._el.gold.textContent = gold;
@@ -632,8 +650,8 @@ class GameScene {
         this.buildCooldowns = {};
 
         // Refresh Best score in HUD
-        const best = parseInt(localStorage.getItem('td_personal_best') || 0);
-        if (this._el && this._el.hudHighScore) this._el.hudHighScore.textContent = this._formatTime(best);
+        const bestSecs = parseInt(localStorage.getItem('td_personal_best_secs') || '-1', 10);
+        if (this._el && this._el.hudHighScore) this._el.hudHighScore.textContent = bestSecs >= 0 ? this._formatTime(bestSecs) : '--';
 
         // Start background music if enabled
         if (this.soundManager && this.soundManager.musicEnabled) {
@@ -756,13 +774,19 @@ class GameScene {
         this._pathfindingBudget = this._urgentRepath ? 50 : 15;
         this._urgentRepath = false;
 
-        for (let i = 0; i < this.enemies.length; i++) {
-            const e = this.enemies[i];
-            if (e.needsPathUpdate && this._pathfindingBudget > 0) {
-                e._repath(this.gridSystem);
-                this._pathfindingBudget--;
+        // v5.29: reuse this frame's blocked-tile set and per-tile paths while the maze is stable
+        if (this.gridSystem && this.gridSystem.beginPathCache) this.gridSystem.beginPathCache();
+        try {
+            for (let i = 0; i < this.enemies.length; i++) {
+                const e = this.enemies[i];
+                if (e.needsPathUpdate && this._pathfindingBudget > 0) {
+                    e._repath(this.gridSystem);
+                    this._pathfindingBudget--;
+                }
+                e.update(deltaTime, this.castle, this.gridSystem, currentMs);
             }
-            e.update(deltaTime, this.castle, this.gridSystem, currentMs);
+        } finally {
+            if (this.gridSystem && this.gridSystem.endPathCache) this.gridSystem.endPathCache();
         }
 
         // Auto-reset Fast-Forward to 1x speed if any enemy is <= 2 seconds away from reaching the Castle
@@ -776,8 +800,8 @@ class GameScene {
             }
         }
 
-        // Update Loops with removal handling
-        this.towers = this.towers.filter(t => {
+        // Update loops. Compact in place so a quiet frame does not allocate four new arrays.
+        this._retain(this.towers, t => {
             const destroyed = t.update(this.enemies, currentMs, this, this.castle);
             if (destroyed) {
                 const tile = this.gridSystem.getTileAtPosition(t.x, t.y);
@@ -788,7 +812,7 @@ class GameScene {
             return true;
         });
 
-        this.walls = this.walls.filter(w => {
+        this._retain(this.walls, w => {
             const destroyed = w.update(deltaTime, this.castle);
             if (destroyed) {
                 const tile = this.gridSystem.getTileAtPosition(w.x, w.y);
@@ -799,7 +823,7 @@ class GameScene {
             return true;
         });
 
-        this.mirrors = this.mirrors.filter(m => {
+        this._retain(this.mirrors, m => {
             const destroyed = m.update(deltaTime, this.castle);
             if (destroyed) {
                 const tile = this.gridSystem.getTileAtPosition(m.x, m.y);
@@ -811,7 +835,7 @@ class GameScene {
             return true;
         });
 
-        this.spikes = this.spikes.filter(s => {
+        this._retain(this.spikes, s => {
             s.update(this.enemies, currentMs, this);
             if (s.isDestroying && s.updateDestroy(deltaTime, this.castle)) {
                 this._entitiesDirty = true;
@@ -820,7 +844,7 @@ class GameScene {
             return true;
         });
 
-        this.Lilypads = this.Lilypads.filter(l => {
+        this._retain(this.Lilypads, l => {
             const destroyed = l.update(deltaTime, this.castle, this.enemies, currentMs);
             if (destroyed) {
                 const tile = this.gridSystem.getTileAtPosition(l.x, l.y);
@@ -940,7 +964,7 @@ class GameScene {
                     if (this.enemiesSpawnedInRound >= this.enemiesPerRound && this.portal) {
                         this.portal.isActive = false;
                     }
-                } else if (window.logManager && !this._lastDensityWarningTime || Date.now() - this._lastDensityWarningTime > 2000) {
+                } else if (window.logManager && (!this._lastDensityWarningTime || Date.now() - this._lastDensityWarningTime > 2000)) {
                     window.logManager.log(`Spawn density cap reached (16/2s). Throttling...`, "AI");
                     this._lastDensityWarningTime = Date.now();
                 }
@@ -960,6 +984,15 @@ class GameScene {
             this._runAutoUpgradeSweep();
             this._autoUpgradeTimer = 0;
         }
+    }
+
+    _retain(list, keep) {
+        if (!list) return;
+        let w = 0;
+        for (let i = 0; i < list.length; i++) {
+            if (keep(list[i])) list[w++] = list[i];
+        }
+        list.length = w;
     }
 
     _runAutoUpgradeSweep() {
@@ -2190,6 +2223,11 @@ class GameScene {
         const count = toSpawn.length;
         this._spawnRollingCount += count;
 
+        if (window.logManager && count > 1) {
+            const bosses = toSpawn.reduce((n, e) => n + (e.isBoss ? 1 : 0), 0);
+            window.logManager.log(`+ ${count}x ${getLogId(toSpawn[0].type)}${bosses ? ' (' + bosses + ' boss)' : ''}`, "ENEMY");
+        }
+
         toSpawn.forEach((eData, index) => {
             const type = eData.type;
             const isBoss = eData.isBoss;
@@ -2200,8 +2238,8 @@ class GameScene {
             const path = this.gridSystem.getCenterPath(this.towers, spec, this.walls, true);
             const enemy = Enemy.create(type, path, this);
 
-            if (window.logManager) {
-                window.logManager.log(`+ ${count > 1 ? count + 'x ' : ''}${getLogId(type)}${isBoss ? '*' : ''}`, "ENEMY");
+            if (window.logManager && count === 1) {
+                window.logManager.log(`+ ${getLogId(type)}${isBoss ? '*' : ''}`, "ENEMY");
             }
 
             // Slightly spread them out so they don't look like 1 enemy
@@ -2604,27 +2642,32 @@ class GameScene {
     }
     closeSettingsMenu() { document.getElementById('settingsPopup').style.display = 'none'; }
     initWebFirebase() {
-        if (typeof firebase !== 'undefined' && !this._firebaseWebInit) {
+        // v5.29: config lives in firebase-config.js. Null means on-device scores only.
+        if (this._fbReady) return Promise.resolve(true);
+        if (this._fbPromise) return this._fbPromise;
+        const cfg = (typeof window.cdcFirebaseConfig === 'function') ? window.cdcFirebaseConfig() : null;
+        if (!cfg || typeof window.cdcLoadFirebaseSdk !== 'function') {
+            this._fbPromise = Promise.resolve(false);
+            return this._fbPromise;
+        }
+        this._fbPromise = window.cdcLoadFirebaseSdk().then(ok => {
+            if (!ok || typeof firebase === 'undefined') return false;
             try {
-                const firebaseConfig = {
-                    apiKey: "AIzaSyD_p7_ypHcSG1TVjIoglSw6hwwXPSue1Do",
-                    authDomain: "castle-defense-cuh.firebaseapp.com",
-                    databaseURL: "https://castle-defense-cuh-default-rtdb.firebaseio.com",
-                    projectId: "castle-defense-cuh",
-                    storageBucket: "castle-defense-cuh.firebasestorage.app",
-                    appId: "1:278473810690:web:castledefense"
-                };
-                if (!firebase.apps.length) {
-                    firebase.initializeApp(firebaseConfig);
-                }
+                if (!firebase.apps.length) firebase.initializeApp(cfg);
                 firebase.auth().signInAnonymously().catch(err => {
                     console.warn("Firebase Web Auth:", err);
                 });
-                this._firebaseWebInit = true;
+                this._fbReady = true;
+                return true;
             } catch (e) {
                 console.warn("Firebase Web Init error:", e);
+                return false;
             }
-        }
+        }).catch(e => {
+            console.warn("Firebase Web Init error:", e);
+            return false;
+        });
+        return this._fbPromise;
     }
 
     openLeaderboard() {
@@ -2643,31 +2686,45 @@ class GameScene {
             if (stored) localScores = JSON.parse(stored);
         } catch (e) {}
 
+        const showLocal = (note) => {
+            window._cdcScoresNote = note || '';
+            if (window.onScoresFetched) window.onScoresFetched(localScores);
+        };
         if (typeof Android !== 'undefined' && Android.fetchGlobalScores) {
             Android.fetchGlobalScores();
-        } else if (typeof firebase !== 'undefined' && firebase.database) {
-            this.initWebFirebase();
-            firebase.database().ref("leaderboard").orderByChild("seconds").limitToLast(50).once("value", snapshot => {
-                const scores = [];
-                snapshot.forEach(child => {
-                    const val = child.val();
-                    if (val) {
-                        scores.push({
-                            player: val.player || "Anonymous",
-                            rounds: Number(val.rounds || 1),
-                            seconds: Number(val.seconds || 0)
-                        });
-                    }
-                });
-                const merged = this._mergeScores(scores, localScores);
-                if (window.onScoresFetched) window.onScoresFetched(merged);
-            }, err => {
-                console.warn("Firebase Web Fetch Error:", err);
-                if (window.onScoresFetched) window.onScoresFetched(localScores);
-            });
         } else {
-            if (window.onScoresFetched) window.onScoresFetched(localScores);
+            this.initWebFirebase().then(ok => {
+                if (!ok || typeof firebase === 'undefined' || !firebase.database) {
+                    showLocal('Showing scores saved on this device.');
+                    return;
+                }
+                firebase.database().ref("leaderboard").orderByChild("seconds").limitToLast(50).once("value", snapshot => {
+                    const scores = [];
+                    snapshot.forEach(child => {
+                        const val = child.val();
+                        if (val) {
+                            scores.push({
+                                player: val.player || "Anonymous",
+                                rounds: Number(val.rounds || 1),
+                                seconds: Number(val.seconds || 0)
+                            });
+                        }
+                    });
+                    window._cdcScoresNote = '';
+                    const merged = this._mergeScores(scores, localScores);
+                    if (window.onScoresFetched) window.onScoresFetched(merged);
+                }, err => {
+                    console.warn("Firebase Web Fetch Error:", err);
+                    showLocal('Could not reach online scores. Showing scores saved on this device.');
+                });
+            });
         }
+    }
+
+    _escapeHtml(value) {
+        return String(value == null ? '' : value).replace(/[&<>"']/g, ch => (
+            { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]
+        ));
     }
 
     _mergeScores(remoteScores, localScores) {
@@ -2790,8 +2847,11 @@ class GameScene {
 
         const btn = document.getElementById('ffBtn');
         if (btn) {
-            btn.textContent = this.speedMultiplier === 1 ? '▶▶' : (this.speedMultiplier + 'x');
-            btn.classList.toggle('active', this.speedMultiplier > 1);
+            const fast = this.speedMultiplier > 1;
+            btn.textContent = fast ? (this.speedMultiplier + 'x') : '▶▶';
+            btn.classList.toggle('active', fast);
+            btn.setAttribute('aria-pressed', fast ? 'true' : 'false');
+            btn.setAttribute('aria-label', fast ? ('Fast forward ' + this.speedMultiplier + 'x') : 'Fast forward');
         }
         if (this.soundManager) this.soundManager.playSpeedChange(this.speedMultiplier);
     }
@@ -2802,6 +2862,8 @@ class GameScene {
         if (btn) {
             btn.textContent = '▶▶';
             btn.classList.remove('active');
+            btn.setAttribute('aria-pressed', 'false');
+            btn.setAttribute('aria-label', 'Fast forward');
         }
     }
 
@@ -2842,15 +2904,21 @@ class GameScene {
     toggleAutoUpgrade() {
         this.autoUpgrade = !this.autoUpgrade;
         const btn = document.getElementById('upgradeAllHudBtn');
-        if (btn) btn.classList.toggle('active', this.autoUpgrade);
+        if (btn) {
+            btn.classList.toggle('active', this.autoUpgrade);
+            btn.setAttribute('aria-pressed', this.autoUpgrade ? 'true' : 'false');
+        }
     }
     setupLeaderboardCallbacks() {
         window.onScoresFetched = (scores) => {
             const list = document.getElementById('leaderboardList');
             if (!list) return;
 
+            const note = window._cdcScoresNote || '';
+            window._cdcScoresNote = '';
+            const noteHtml = note ? `<div style="padding:8px 12px 16px; text-align:center; color:#9ab;">${this._escapeHtml(note)}</div>` : '';
             if (!scores || !Array.isArray(scores) || scores.length === 0) {
-                list.innerHTML = '<div style="padding:20px; text-align:center; color:#aaa;">No records yet. Be the first!</div>';
+                list.innerHTML = '<div style="padding:20px; text-align:center; color:#aaa;">No records yet. Be the first!</div>' + noteHtml;
                 return;
             }
 
@@ -2860,18 +2928,18 @@ class GameScene {
             list.innerHTML = scores.map((s, i) => `
                 <div class="leaderboard-entry">
                     <div class="leaderboard-rank">#${i + 1}</div>
-                    <div class="leaderboard-name">${s.player || 'Anonymous'}</div>
+                    <div class="leaderboard-name">${this._escapeHtml(s.player || 'Anonymous')}</div>
                     <div class="leaderboard-score">
-                        <b>Round ${s.rounds || 1}</b>
-                        <span>${this._formatTime(s.seconds || 0)}</span>
+                        <b>Round ${Number(s.rounds || 1)}</b>
+                        <span>${this._formatTime(Number(s.seconds || 0))}</span>
                     </div>
                 </div>
-            `).join('');
+            `).join('') + noteHtml;
         };
 
         window.onScoresFetchError = (msg) => {
             const list = document.getElementById('leaderboardList');
-            if (list) list.innerHTML = `<div style="padding:20px; text-align:center; color:#f44336;">Failed to load: ${msg}</div>`;
+            if (list) list.innerHTML = `<div style="padding:20px; text-align:center; color:#f44336;">Failed to load: ${this._escapeHtml(msg)}</div>`;
         };
 
         window.onScoreSubmitSuccess = () => {
@@ -2888,6 +2956,8 @@ class GameScene {
         this.deselectTower();
         this.gameStateManager.isPaused = !this.gameStateManager.isPaused;
         document.getElementById('pauseMenu').style.display = this.gameStateManager.isPaused ? 'flex' : 'none';
+        const pauseBtn = document.getElementById('pauseBtn');
+        if (pauseBtn) pauseBtn.setAttribute('aria-pressed', this.gameStateManager.isPaused ? 'true' : 'false');
 
         if (!this.gameStateManager.isPaused) {
             this.lastTime = performance.now();
@@ -2897,6 +2967,8 @@ class GameScene {
     resume() {
         this.gameStateManager.isPaused = false;
         document.getElementById('pauseMenu').style.display = 'none';
+        const pauseBtn = document.getElementById('pauseBtn');
+        if (pauseBtn) pauseBtn.setAttribute('aria-pressed', 'false');
         this.lastTime = performance.now();
         if (!this._rafId) this.gameLoop();
     }
@@ -3050,28 +3122,34 @@ class GameScene {
         if (!screen) return;
         document.body.classList.add('modal-open');
 
-        const best = parseInt(localStorage.getItem('td_personal_best') || 0);
-        const current = Math.floor(this.realTimeSurvived) + (this.gameStateManager.round - 1) * 100;
+        const secsNow = Math.floor(this.realTimeSurvived || 0);
+        const roundNow = this.gameStateManager.round;
+        const current = secsNow + (roundNow - 1) * 100;
+        const best = parseInt(localStorage.getItem('td_personal_best') || '0', 10) || 0;
+        // v5.29: endless stores its own best. The composite (time + rounds * 100) is not a clock.
+        const trackBest = this.selectedLevel !== 99;
+        const isNewBest = trackBest && current > best;
 
-        if (current > best) {
-            localStorage.setItem('td_personal_best', current);
-            localStorage.setItem('td_personal_best_rounds', this.gameStateManager.round);
+        if (isNewBest) {
+            localStorage.setItem('td_personal_best', String(current));
+            localStorage.setItem('td_personal_best_rounds', String(roundNow));
+            localStorage.setItem('td_personal_best_secs', String(secsNow));
             const msg = document.getElementById('newHighScoreMsg');
             if (msg) { msg.style.display = 'block'; setTimeout(() => msg.style.display = 'none', 3000); }
         }
 
         const scoreEl = document.getElementById('finalScore');
-        if (scoreEl) scoreEl.textContent = this._formatTime(Math.floor(this.realTimeSurvived));
+        if (scoreEl) scoreEl.textContent = this._formatTime(secsNow);
 
         const roundsEl = document.getElementById('finalRounds');
         if (roundsEl) roundsEl.textContent = this.gameStateManager.round;
 
         const bestDisplay = document.getElementById('highScoreDisplay');
         if (bestDisplay) {
-            const bScore = Math.max(best, current);
-            const bRounds = localStorage.getItem('td_personal_best_rounds') || this.gameStateManager.round;
-            bestDisplay.textContent = `${this._formatTime(bScore)} · R${bRounds}`; // v5.22: label lives in the row
-            const bRow = document.getElementById('highScoreRow'); if (bRow) bRow.classList.toggle('is-new', current > best);
+            const storedSecs = parseInt(localStorage.getItem('td_personal_best_secs') || '-1', 10);
+            const bRounds = localStorage.getItem('td_personal_best_rounds') || roundNow;
+            bestDisplay.textContent = (trackBest && storedSecs >= 0) ? `${this._formatTime(storedSecs)} · R${bRounds}` : `R${bRounds}`;
+            const bRow = document.getElementById('highScoreRow'); if (bRow) bRow.classList.toggle('is-new', isNewBest);
         }
 
         const nameInput = document.getElementById('playerNameInput');
@@ -3107,12 +3185,15 @@ class GameScene {
         const h = overlay.querySelector('h2'), ta = document.getElementById('bugMessage');
         if (h) h.textContent = this._feedbackKind === 'idea' ? '💡 Got an idea?' : '🐛 Report a Bug';
         if (ta) ta.placeholder = this._feedbackKind === 'idea' ? 'What would make the game better?' : 'What went wrong?';
+        const status = document.getElementById('bugStatus');
+        if (status) status.textContent = '';
+        const submitBtn = document.getElementById('submitBugBtn');
+        if (submitBtn) submitBtn.disabled = false;
         overlay.style.display = 'flex';
+        if (ta) setTimeout(() => { try { ta.focus(); } catch (e) {} }, 0);
 
         const cancelBtn = document.getElementById('cancelBugBtn');
         if (cancelBtn) cancelBtn.onclick = () => overlay.style.display = 'none';
-
-        const submitBtn = document.getElementById('submitBugBtn');
         if (submitBtn) submitBtn.onclick = () => this._submitBug();
     }
 
@@ -3152,22 +3233,25 @@ class GameScene {
 
     _sendFeedback(payload) {
         if (typeof window.cdcSendFeedback === 'function') {
-            window.cdcSendFeedback(payload);
-            return;
+            const result = window.cdcSendFeedback(payload);
+            return (result && typeof result.then === 'function') ? result : Promise.resolve({ ok: true });
         }
         if (typeof Android !== 'undefined' && Android.submitFeedback) {
             Android.submitFeedback(JSON.stringify(payload));
-            return;
+            return Promise.resolve({ ok: true, via: 'android' });
         }
         try { if (window.cdcMirrorFeedback) setTimeout(() => window.cdcMirrorFeedback(payload), 0); } catch (e) {} // v5.21 copy
-        fetch("https://formspree.io/f/mkjwjbog", {
+        return fetch("https://formspree.io/f/mkjwjbog", {
             method: "POST",
             headers: { "Content-Type": "application/json", "Accept": "application/json" },
             body: JSON.stringify(payload)
         }).then(res => {
-            GameLogger.info("Web bug report sent to Formspree (Status " + res.status + ")");
+            if (res.ok) GameLogger.info("Web bug report sent to Formspree (Status " + res.status + ")");
+            else GameLogger.warn("Web bug report rejected (Status " + res.status + ")");
+            return { ok: res.ok, status: res.status, note: res.ok ? '' : 'Could not send. Check your connection and try again.' };
         }).catch(err => {
             GameLogger.warn("Web bug report fetch failed: " + err);
+            return { ok: false, note: 'Could not send. Check your connection and try again.' };
         });
     }
 
@@ -3175,22 +3259,39 @@ class GameScene {
         const overlay = document.getElementById('bugModalOverlay');
         const msg = document.getElementById('bugMessage');
         const loader = document.getElementById('bugLoader');
-        if (!msg || !msg.value.trim()) return;
+        const submitBtn = document.getElementById('submitBugBtn');
+        const status = document.getElementById('bugStatus');
+        if (!msg || !msg.value.trim() || this._feedbackBusy) return;
 
+        this._feedbackBusy = true;
+        if (submitBtn) submitBtn.disabled = true;
         if (loader) loader.style.display = 'flex';
+        if (status) status.textContent = '';
 
         const isIdea = this._feedbackKind === 'idea';
         const payload = this._getReportContext(isIdea ? 'IDEA' : 'USER_REPORT', msg.value.trim());
         payload.kind = isIdea ? 'idea' : 'bug';
         if (isIdea) payload._subject = 'CDC Idea – L' + (payload.level || '?');
-        this._sendFeedback(payload);
-        GameLogger.info('Bug report submitted (' + payload.platform + ').');
-
-        setTimeout(() => {
+        const finish = (ok, note) => {
+            this._feedbackBusy = false;
             if (loader) loader.style.display = 'none';
-            if (overlay) overlay.style.display = 'none';
-            msg.value = '';
-        }, 1500);
+            if (submitBtn) submitBtn.disabled = false;
+            if (ok) {
+                if (status) status.textContent = '';
+                if (overlay) overlay.style.display = 'none';
+                msg.value = '';
+                GameLogger.info('Bug report submitted (' + payload.platform + ').');
+            } else if (status) {
+                status.textContent = note || 'Could not send. Check your connection and try again.';
+            }
+        };
+        try {
+            Promise.resolve(this._sendFeedback(payload)).then(res => {
+                finish(!!(res && res.ok), res && res.note);
+            }).catch(() => finish(false));
+        } catch (e) {
+            finish(false);
+        }
     }
 
     autoSubmitError(errorMsg) {
@@ -3241,28 +3342,40 @@ class GameScene {
         // Always save a local copy immediately so user score appears on leaderboard
         this._saveLocalStorageScore(payload, rounds, seconds);
 
+        const finishScore = () => { if (window.onScoreSubmitSuccess) window.onScoreSubmitSuccess(); };
         if (typeof Android !== 'undefined' && Android.submitGlobalScore) {
             Android.submitGlobalScore(JSON.stringify(payload));
-        } else if (typeof firebase !== 'undefined' && firebase.database) {
-            this.initWebFirebase();
-            const user = firebase.auth().currentUser;
-            const uid = user ? user.uid : ("web_" + Date.now());
-
-            firebase.database().ref("leaderboard/" + uid).set({
-                player: payload.player,
-                rounds: rounds,
-                seconds: seconds,
-                timestamp: firebase.database.ServerValue.TIMESTAMP
-            }).then(() => {
-                if (window.onScoreSubmitSuccess) window.onScoreSubmitSuccess();
-            }).catch(err => {
-                console.warn("Firebase Web Submit Error:", err);
-                if (window.onScoreSubmitSuccess) window.onScoreSubmitSuccess();
-            });
         } else {
-            setTimeout(() => {
-                if (window.onScoreSubmitSuccess) window.onScoreSubmitSuccess();
-            }, 250);
+            // Wait for anonymous auth. A web_<timestamp> key made every submit a new row.
+            this.initWebFirebase().then(ok => {
+                if (!ok || typeof firebase === 'undefined' || !firebase.database) { finishScore(); return; }
+                const write = (uid) => {
+                    firebase.database().ref("leaderboard/" + uid).set({
+                        player: payload.player,
+                        rounds: rounds,
+                        seconds: seconds,
+                        timestamp: firebase.database.ServerValue.TIMESTAMP
+                    }).then(finishScore).catch(err => {
+                        console.warn("Firebase Web Submit Error:", err);
+                        finishScore();
+                    });
+                };
+                const user = firebase.auth().currentUser;
+                if (user) { write(user.uid); return; }
+                let settled = false;
+                const unsub = firebase.auth().onAuthStateChanged(u => {
+                    if (!u || settled) return;
+                    settled = true;
+                    try { unsub(); } catch (e) {}
+                    write(u.uid);
+                });
+                setTimeout(() => {
+                    if (settled) return;
+                    settled = true;
+                    try { unsub(); } catch (e) {}
+                    finishScore();
+                }, 4000);
+            });
         }
 
         const area = document.getElementById('scoreSubmissionArea');

@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>Castle Defense Cuh — Play</title>
     <link rel="icon" href="../favicon.ico" sizes="any">
-    <link rel="stylesheet" href="style.css?v=5.22">
-    <link rel="stylesheet" href="polish.css?v=5.27">
+    <link rel="stylesheet" href="style.css?v=5.29">
+    <link rel="stylesheet" href="polish.css?v=5.29">
 </head>
 <body>
     <div class="game-container">
@@ -164,12 +164,13 @@
         </div>
 
         <div class="bug-modal-overlay" id="bugModalOverlay">
-            <div class="bug-modal">
-                <h2>🐛 Report a Bug</h2>
-                <textarea id="bugMessage" placeholder="What went wrong?" maxlength="500"></textarea>
+            <div class="bug-modal" role="dialog" aria-modal="true" aria-labelledby="bugModalTitle">
+                <h2 id="bugModalTitle">🐛 Report a Bug</h2>
+                <textarea id="bugMessage" placeholder="What went wrong?" maxlength="500" aria-label="Your report"></textarea>
+                <p id="bugStatus" class="bug-status" role="status"></p>
                 <div class="bug-modal-actions">
-                    <button class="btn-cancel-bug" id="cancelBugBtn">Cancel</button>
-                    <button class="btn-submit-bug" id="submitBugBtn">Submit</button>
+                    <button type="button" class="btn-cancel-bug" id="cancelBugBtn">Cancel</button>
+                    <button type="button" class="btn-submit-bug" id="submitBugBtn">Submit</button>
                 </div>
                 <div class="bug-loader" id="bugLoader">
                     <div class="spinner"></div>
@@ -234,17 +235,13 @@
         <div class="round-countdown" id="roundCountdown"></div>
     </div>
 
-    <!-- Firebase Web SDK (Enables Web Browser Live Firebase Sync) -->
-    <script defer src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
-    <script defer src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
-    <script defer src="https://www.gstatic.com/firebasejs/10.12.0/firebase-database-compat.js"></script>
-
+    <!-- Firebase SDK loads only if play/firebase-config.js sets CDC_FIREBASE_CONFIG. -->
     <script src="Core.js"></script>
     <script src="GameConfig.js?v=5.28"></script>
     <script src="TextureManager.js"></script>
-    <script src="SoundManager.js?v=5.22"></script>
+    <script src="SoundManager.js?v=5.29"></script>
     <script src="Engine.js?v=5.22"></script>
-    <script src="GridSystem.js?v=5.22"></script>
+    <script src="GridSystem.js?v=5.29"></script>
     <script src="Projectile.js?v=5.27"></script>
     <script src="Portal.js"></script>
     <script src="Entities.js?v=5.22"></script>
@@ -256,7 +253,7 @@
     <script src="enemies/Crocodile.js"></script>
     <script src="enemies/Flyer.js"></script>
     <script src="enemies/Splitter.js"></script>
-    <script src="enemies/Breaker.js"></script>
+    <script src="enemies/Breaker.js?v=5.29"></script>
     <script src="towers/Tower.js?v=5.27"></script>
     <script src="towers/WallTower.js"></script>
     <script src="towers/SpikeTrap.js"></script>
@@ -272,16 +269,17 @@
     <script src="towers/UpgraderTower.js"></script>
     <script src="towers/LaserTower.js"></script>
     <script src="towers/FlameTower.js"></script>
-    <script src="InputManager.js"></script>
+    <script src="InputManager.js?v=5.29"></script>
     <script src="BalanceAnalytics.js"></script>
     <script src="LogManager.js?v=5.28"></script>
     <script src="HeadlessSimulator.js"></script>
-    <script src="game.js?v=5.28"></script>
-    <script src="Polish.js?v=5.24"></script>
+    <script src="firebase-config.js?v=5.29"></script>
+    <script src="game.js?v=5.29"></script>
+    <script src="Polish.js?v=5.29"></script>
     <script src="Extras.js?v=5.22"></script>
-    <script src="Modes.js?v=5.27"></script>
+    <script src="Modes.js?v=5.29"></script>
     <script>
-        window.CDC_VERSION = '5.28';
+        window.CDC_VERSION = '5.29';
         window._cdcCrashSent = false;
         // v5.21: player bug reports / ideas are ALSO copied to FormSubmit. Fire-and-forget: never awaited, every
         // error swallowed, so it can't block or break the Formspree submit or the UI.
@@ -304,25 +302,77 @@
                 if (p && p.catch) p.catch(function() {});
             } catch (e) {}
         };
+        // v5.29: one Formspree post per report. Free plan is 50/month, so duplicates, rapid
+        // repeats, and the same crash on refresh are dropped before the request goes out.
+        window.cdcFeedbackSig = function(payload) {
+            var kind = (payload && (payload.kind || payload.type)) || '';
+            return kind + '|' + String((payload && payload.message) || '').trim();
+        };
+        window.cdcUserFeedback = function(payload) {
+            var kind = payload && (payload.kind || payload.type);
+            return kind === 'bug' || kind === 'idea' || kind === 'USER_REPORT' || kind === 'IDEA';
+        };
         window.cdcSendFeedback = function(payload) {
+            var isUser = window.cdcUserFeedback(payload);
+            try {
+                if (isUser) {
+                    var blockUntil = parseInt(sessionStorage.getItem('cdc_fb_block') || '0', 10);
+                    if (blockUntil && Date.now() < blockUntil) {
+                        return Promise.resolve({ ok: false, note: 'The report inbox is full for now. Try again later.' });
+                    }
+                    var sig = window.cdcFeedbackSig(payload);
+                    if (sig && sessionStorage.getItem('cdc_fb_sig') === sig) {
+                        return Promise.resolve({ ok: false, note: 'That report was already sent from this tab.' });
+                    }
+                    var last = parseInt(sessionStorage.getItem('cdc_fb_at') || '0', 10);
+                    if (last && Date.now() - last < 20000) {
+                        return Promise.resolve({ ok: false, note: 'Please wait a moment before sending another report.' });
+                    }
+                }
+            } catch (e) {}
             if (typeof Android !== 'undefined' && Android.submitFeedback) {
+                try {
+                    if (isUser) {
+                        sessionStorage.setItem('cdc_fb_at', String(Date.now()));
+                        sessionStorage.setItem('cdc_fb_sig', window.cdcFeedbackSig(payload));
+                    }
+                } catch (e2) {}
                 Android.submitFeedback(JSON.stringify(payload));
-                return;
+                return Promise.resolve({ ok: true, via: 'android' });
             }
             try { setTimeout(function() { window.cdcMirrorFeedback(payload); }, 0); } catch (e) {}
-            fetch("https://formspree.io/f/mkjwjbog", {
+            return fetch("https://formspree.io/f/mkjwjbog", {
                 method: "POST",
                 headers: { "Content-Type": "application/json", "Accept": "application/json" },
                 body: JSON.stringify(payload)
             }).then(function(res) {
-                if (window.GameLogger) GameLogger.info("Web bug report sent to Formspree (Status " + res.status + ")");
+                return res.text().then(function(text) {
+                    var body = null;
+                    try { body = text ? JSON.parse(text) : null; } catch (e) {}
+                    var ok = res.ok && (!body || body.ok !== false);
+                    if (!ok && (res.status === 429 || res.status === 403 || res.status === 402)) {
+                        try { sessionStorage.setItem('cdc_fb_block', String(Date.now() + 30 * 60 * 1000)); } catch (e) {}
+                        return { ok: false, status: res.status, note: 'The report inbox is full for now. Try again later.' };
+                    }
+                    if (ok && isUser) {
+                        try {
+                            sessionStorage.setItem('cdc_fb_at', String(Date.now()));
+                            sessionStorage.setItem('cdc_fb_sig', window.cdcFeedbackSig(payload));
+                        } catch (e) {}
+                    }
+                    if (window.GameLogger) {
+                        if (ok) GameLogger.info("Web bug report sent to Formspree (Status " + res.status + ")");
+                        else GameLogger.warn("Web bug report rejected (Status " + res.status + ")");
+                    }
+                    return { ok: ok, status: res.status, note: ok ? '' : 'Could not send. Check your connection and try again.' };
+                });
             }).catch(function(err) {
                 if (window.GameLogger) GameLogger.warn("Web bug report fetch failed: " + err);
+                return { ok: false, note: 'Could not send. Check your connection and try again.' };
             });
         };
         window.cdcReportCrash = function(type, message, extra) {
             if (window._cdcCrashSent) return;
-            window._cdcCrashSent = true;
             var payload;
             if (window.gameScene && typeof window.gameScene._getReportContext === 'function') {
                 payload = window.gameScene._getReportContext(type, message || '');
@@ -349,6 +399,12 @@
             if (typeof window.cdcAttachReportMeta === 'function') {
                 window.cdcAttachReportMeta(payload, window.gameScene);
             }
+            try {
+                var crashKey = 'cdc_crash|' + String(payload.message || '').slice(0, 160) + '|' + (payload.file || '') + '|' + (payload.line || '');
+                if (sessionStorage.getItem(crashKey)) { window._cdcCrashSent = true; return; }
+                sessionStorage.setItem(crashKey, '1');
+            } catch (e) {}
+            window._cdcCrashSent = true;
             window.cdcSendFeedback(payload);
         };
         window.onerror = function(msg, url, line, col, error) {

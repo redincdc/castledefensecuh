@@ -18,34 +18,18 @@ class Breaker extends Enemy {
         this.bodyRotationAngle += deltaTime * 3.5;
 
         // --- AURA DAMAGE LOGIC ---
+        // v5.29: walk the structure lists directly. Spreading them allocated a new array per breaker per frame.
         if (this._scene) {
             const s = this._scene;
-            const structures = [...s.towers, ...s.walls, ...s.mirrors, ...s.spikes, ...s.Lilypads];
             const ts = GameConfig.Grid.tileSize;
             const radius = (this.size / 2) + (ts * 1.25);
             const radiusSq = radius * radius;
-            const damagePerSec = 2.5;
-
-            for (let i = 0; i < structures.length; i++) {
-                const ent = structures[i];
-                if (ent.isDestroying || !ent.isBuilt || ent.isSpike) continue;
-
-                const dx = ent.x - this.x;
-                const dy = ent.y - this.y;
-                if (dx * dx + dy * dy <= radiusSq) {
-                    // Deal gradual damage
-                    ent.takeDamage(damagePerSec * deltaTime, this);
-
-                    // Interrupt Upgrades
-                    if (ent.isUpgrading) {
-                        if (ent.cancelUpgrade()) {
-                            if (window.logManager) {
-                                window.logManager.log(`! BKR interrupted upgrade of ${getLogId(ent.type)}`, "AI");
-                            }
-                        }
-                    }
-                }
-            }
+            const damage = 2.5 * deltaTime;
+            this._auraHit(s.towers, radiusSq, damage);
+            this._auraHit(s.walls, radiusSq, damage);
+            this._auraHit(s.mirrors, radiusSq, damage);
+            this._auraHit(s.spikes, radiusSq, damage);
+            this._auraHit(s.Lilypads, radiusSq, damage);
         }
 
         // Breaker now uses standard enemy movement (following the maze)
@@ -63,13 +47,10 @@ class Breaker extends Enemy {
         ctx.save();
         ctx.translate(this.x, this.y);
 
-        // Faint red outer pulse
+        // Faint red outer pulse. A fill avoids allocating a gradient every frame.
         ctx.beginPath();
         ctx.arc(0, 0, radius, 0, Math.PI * 2);
-        const grad = ctx.createRadialGradient(0, 0, radius * 0.4, 0, 0, radius);
-        grad.addColorStop(0, 'rgba(255, 0, 0, 0)');
-        grad.addColorStop(1, 'rgba(255, 0, 0, ' + (0.15 * pulse) + ')');
-        ctx.fillStyle = grad;
+        ctx.fillStyle = 'rgba(255, 0, 0, ' + (0.13 * pulse) + ')';
         ctx.fill();
 
         // Rotating "Glitch" ring
@@ -86,6 +67,21 @@ class Breaker extends Enemy {
 
         // Continue with normal body rendering
         super.render(ctx, time);
+    }
+
+    _auraHit(list, radiusSq, damage) {
+        if (!list) return;
+        for (let i = 0; i < list.length; i++) {
+            const ent = list[i];
+            if (!ent || ent.isDestroying || !ent.isBuilt || ent.isSpike) continue;
+            const dx = ent.x - this.x;
+            const dy = ent.y - this.y;
+            if (dx * dx + dy * dy > radiusSq) continue;
+            ent.takeDamage(damage, this);
+            if (ent.isUpgrading && ent.cancelUpgrade()) {
+                if (window.logManager) window.logManager.log(`! BKR interrupted upgrade of ${getLogId(ent.type)}`, "AI");
+            }
+        }
     }
 
     renderBody(ctx, bodyColor) {

@@ -103,7 +103,11 @@
         const secs = Math.floor(this.realTimeSurvived || 0), round = this.gameStateManager.round;
         const best = parseInt(localStorage.getItem('td_endless_best') || 0);
         const isNew = secs > best;
-        if (isNew) { localStorage.setItem('td_endless_best', secs); localStorage.setItem('td_endless_best_round', round); }
+        if (isNew) {
+            localStorage.setItem('td_endless_best', secs); localStorage.setItem('td_endless_best_round', round);
+            const msg = document.getElementById('newHighScoreMsg');
+            if (msg) { msg.style.display = 'block'; setTimeout(() => { msg.style.display = 'none'; }, 3000); }
+        }
         const sc = document.getElementById('finalScore'); if (sc) sc.textContent = fmt(secs);
         const bd = document.getElementById('highScoreDisplay');
         if (bd) bd.textContent = fmt(Math.max(best, secs)) + ' · R' + (localStorage.getItem('td_endless_best_round') || round); // v5.22

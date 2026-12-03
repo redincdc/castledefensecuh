@@ -10,11 +10,28 @@ class InputManager {
 
     setupListeners() {
         console.log("InputManager: setting up listeners...");
-
-        this.canvas.addEventListener('mousedown', (e) => this.handleMouseDown(e));
-        this.canvas.addEventListener('mousemove', (e) => this.handleMouseMove(e));
-        this.canvas.addEventListener('mouseup', (e) => this.handleMouseUp(e));
-        this.canvas.addEventListener('mouseleave', (e) => this.handleMouseUp(e));
+        const canvas = this.canvas;
+        // Pointer events cover mouse and touch. Keep mouse listeners only where PointerEvent is missing
+        // so a tap is not handled twice.
+        if (window.PointerEvent) {
+            canvas.addEventListener('pointerdown', (e) => {
+                if (!e.isPrimary) return;
+                if (e.pointerType === 'mouse' && e.button !== 0) return;
+                if (e.pointerType !== 'mouse') { try { e.preventDefault(); } catch (err) {} }
+                this.handleMouseDown(e);
+            });
+            canvas.addEventListener('pointermove', (e) => {
+                if (!e.isPrimary) return;
+                this.handleMouseMove(e);
+            });
+            canvas.addEventListener('pointerup', (e) => this.handleMouseUp(e));
+            canvas.addEventListener('pointercancel', (e) => this.handleMouseUp(e));
+        } else {
+            canvas.addEventListener('mousedown', (e) => this.handleMouseDown(e));
+            canvas.addEventListener('mousemove', (e) => this.handleMouseMove(e));
+            canvas.addEventListener('mouseup', (e) => this.handleMouseUp(e));
+            canvas.addEventListener('mouseleave', (e) => this.handleMouseUp(e));
+        }
     }
 
     getCanvasCoords(e) {
