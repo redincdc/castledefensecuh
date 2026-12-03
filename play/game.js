@@ -3806,6 +3806,117 @@ function _outerHeight(el) {
 }
 
 let _cdcWasLandscape = false, _cdcLaidOut = false, _cdcRunTile = 0;
+
+// v5.30: board camera. The page itself is not a camera — browser pinch used to
+// rescale the layout viewport (via visualViewport) while towers kept their old
+// pixels, so the map slid partly off screen. Zoom lives on #boardCam and cannot
+// show anything outside the fitted board.
+const CDC_ZOOM_MIN = 1;
+const CDC_ZOOM_MAX = 2.5;
+window.cdcBoardCamera = { scale: 1, x: 0, y: 0 };
+
+function cdcBoardEls() {
+    const canvas = document.getElementById('gameCanvas');
+    return {
+        canvas,
+        slot: document.getElementById('boardSlot'),
+        cam: document.getElementById('boardCam')
+    };
+}
+
+function cdcSyncBoardSlot(canvas) {
+    const slot = document.getElementById('boardSlot');
+    const cam = document.getElementById('boardCam');
+    if (!slot || !canvas) return;
+    slot.style.width = canvas.style.width;
+    slot.style.height = canvas.style.height;
+    if (cam) {
+        cam.style.width = canvas.style.width;
+        cam.style.height = canvas.style.height;
+    }
+}
+
+function cdcApplyBoardCamera() {
+    const cam = document.getElementById('boardCam');
+    if (!cam) return;
+    const c = window.cdcBoardCamera;
+    cam.style.transformOrigin = '0 0';
+    cam.style.transform = 'translate(' + c.x.toFixed(2) + 'px,' + c.y.toFixed(2) + 'px) scale(' + c.scale.toFixed(4) + ')';
+}
+
+function cdcClampBoardCamera() {
+    const slot = document.getElementById('boardSlot');
+    const c = window.cdcBoardCamera;
+    const w = slot ? slot.clientWidth : 0;
+    const h = slot ? slot.clientHeight : 0;
+    if (!(w > 0) || !(h > 0)) {
+        c.scale = 1; c.x = 0; c.y = 0;
+        cdcApplyBoardCamera();
+        return;
+    }
+    c.scale = Math.min(CDC_ZOOM_MAX, Math.max(CDC_ZOOM_MIN, c.scale || 1));
+    const minX = w * (1 - c.scale);
+    const minY = h * (1 - c.scale);
+    c.x = Math.min(0, Math.max(minX, c.x || 0));
+    c.y = Math.min(0, Math.max(minY, c.y || 0));
+    cdcApplyBoardCamera();
+}
+
+window.cdcResetBoardCamera = function () {
+    window.cdcBoardCamera.scale = 1;
+    window.cdcBoardCamera.x = 0;
+    window.cdcBoardCamera.y = 0;
+    cdcClampBoardCamera();
+};
+
+// Keep the point under (clientX, clientY) fixed while changing scale, then clamp inside the map.
+window.cdcZoomBoardAt = function (clientX, clientY, nextScale) {
+    const slot = document.getElementById('boardSlot');
+    const c = window.cdcBoardCamera;
+    if (!slot) return;
+    const rect = slot.getBoundingClientRect();
+    const sx = clientX - rect.left;
+    const sy = clientY - rect.top;
+    const prev = c.scale || 1;
+    const localX = (sx - c.x) / prev;
+    const localY = (sy - c.y) / prev;
+    c.scale = nextScale;
+    c.x = sx - localX * nextScale;
+    c.y = sy - localY * nextScale;
+    cdcClampBoardCamera();
+};
+
+function cdcViewSize() {
+    let w = window.innerWidth, h = window.innerHeight;
+    const vv = window.visualViewport;
+    // Only trust the visual viewport when the browser is not pinch-zoomed.
+    // A zoomed visual viewport is smaller than the layout and used to shrink the board mid-run.
+    if (vv && vv.scale && Math.abs(vv.scale - 1) < 0.02) {
+        w = Math.min(w, Math.round(vv.width));
+        h = Math.min(h, Math.round(vv.height));
+    }
+    return { w: w, h: h };
+}
+
+function cdcInstallViewGuards() {
+    if (window._cdcViewGuards) return;
+    window._cdcViewGuards = true;
+    const stopPinch = (e) => {
+        if (e.touches && e.touches.length >= 2) e.preventDefault();
+    };
+    document.addEventListener('touchmove', stopPinch, { passive: false, capture: true });
+    document.addEventListener('gesturestart', (e) => e.preventDefault(), { passive: false });
+    document.addEventListener('gesturechange', (e) => e.preventDefault(), { passive: false });
+    window.addEventListener('wheel', (e) => {
+        if (e.ctrlKey) e.preventDefault();
+    }, { passive: false, capture: true });
+    const pin = () => {
+        if (window.scrollX || window.scrollY) window.scrollTo(0, 0);
+    };
+    window.addEventListener('scroll', pin, { passive: true });
+    if (window.visualViewport) window.visualViewport.addEventListener('scroll', pin);
+}
+cdcInstallViewGuards();
 function cdcIsTouchOnly() {
     try {
         const touch = (navigator.maxTouchPoints || 0) > 0 || 'ontouchstart' in window;
@@ -3825,7 +3936,7 @@ function layoutPlayfield() {
     if (_layoutPlayfieldRunning) return;
     const canvas = document.getElementById('gameCanvas');
     if (!canvas) return;
-    const container = canvas.parentElement;
+    const container = canvas.closest('.game-container') || canvas.parentElement;
     if (!container) return;
     _layoutPlayfieldRunning = true;
     try {
@@ -3837,7 +3948,8 @@ function layoutPlayfield() {
         // Use the CSS width (don't keep a previously tightened maxWidth)
         container.style.maxWidth = '';
         // v5.18: landscape / 16:9 windows use a 3-column layout (HUD | board | arsenal)
-        const vw = window.innerWidth, vh = window.innerHeight;
+        const _view = cdcViewSize();
+        const vw = _view.w, vh = _view.h;
         // v5.27 (fs-14169943): phones/tablets (touch, no hover) always keep the portrait layout; in landscape a
         // "rotate back" overlay is shown and a running game is paused. Desktop wide layout is unchanged.
         const touchOnly = cdcIsTouchOnly();
@@ -3881,8 +3993,9 @@ function layoutPlayfield() {
         // v5.26: never force 18px tiles when that would push the HUD or arsenal off-screen
         // (366x318 and other short viewports). Prefer 18px when there is room; otherwise shrink to fit, floor 8px.
         let tileSize = Math.max(8, Math.min(tileSizeW, tileSizeH));
-        // v5.27: on touch devices the tile size is fixed for the whole run (browser bars / rotation can't resize the board mid-game)
-        const lockTile = touchOnly && runActive && _cdcRunTile > 0;
+        // v5.27 locked tile size on touch during a run. v5.30: any zoom or resize did the same
+        // damage on desktop — new tile size, old tower pixels, so the map sat partly off the canvas.
+        const lockTile = runActive && _cdcRunTile > 0;
         if (lockTile) tileSize = _cdcRunTile;
 
         if (window._originalGameConfig) {
@@ -3935,6 +4048,21 @@ function layoutPlayfield() {
                 }
             }
         }
+
+        if (lockTile) {
+            const internalW = canvas.width;
+            const internalH = canvas.height;
+            const availW = Math.max(8, boardW);
+            const availH = Math.max(8, contentH - (_outerHeight(hud) + _outerHeight(controls) + canvasMargins + canvasBorders));
+            const fit = Math.min(availW / internalW, availH / internalH);
+            if (Number.isFinite(fit) && fit > 0) {
+                canvas.style.width = Math.max(8, Math.floor(internalW * fit)) + 'px';
+                canvas.style.height = Math.max(8, Math.floor(internalH * fit)) + 'px';
+            }
+        }
+        canvas.style.margin = '0';
+        cdcSyncBoardSlot(canvas);
+        if (window.cdcResetBoardCamera) window.cdcResetBoardCamera();
 
         _cdcLaidOut = true; _cdcRunTile = tileSize;
         GameConfig.Grid.columns = columns;
@@ -4013,9 +4141,24 @@ if (document.readyState === 'complete' || document.readyState === 'interactive')
 
 // Handle window resize dynamically for browser mode
 let resizeTimeout;
+let _cdcLayoutSize = { w: 0, h: 0 };
 function _onPlayfieldResize() {
     clearTimeout(resizeTimeout);
     resizeTimeout = setTimeout(() => {
+        const view = cdcViewSize();
+        const vv = window.visualViewport;
+        // A pinch changes visualViewport scale/offset without a real orientation or window change.
+        // Refitting here is what shoved the board out of bounds. Just pin the page back to the origin.
+        if (vv && Math.abs((vv.scale || 1) - 1) > 0.02) {
+            if (window.scrollX || window.scrollY) window.scrollTo(0, 0);
+            if (window.cdcClampBoardCamera) window.cdcClampBoardCamera();
+            return;
+        }
+        if (_cdcLaidOut && view.w === _cdcLayoutSize.w && view.h === _cdcLayoutSize.h) {
+            if (window.cdcClampBoardCamera) window.cdcClampBoardCamera();
+            return;
+        }
+        _cdcLayoutSize = { w: view.w, h: view.h };
         layoutPlayfield();
         const s = window.gameScene;
         if (!s) return;

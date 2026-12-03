@@ -55,7 +55,8 @@ body.cdc-wide.is-browser .game-container {
   display: grid; grid-template-columns: var(--cdc-side-w, 220px) minmax(0, 1fr) var(--cdc-side-w, 220px); grid-template-rows: minmax(0, 1fr);
   column-gap: 12px; align-items: center;
 }
-body.cdc-wide #gameCanvas { grid-column: 2; grid-row: 1; justify-self: center; align-self: center; border: 3px solid #2b1d0e; border-radius: 10px;
+body.cdc-wide #boardSlot { grid-column: 2; grid-row: 1; justify-self: center; align-self: center; }
+body.cdc-wide #gameCanvas { border: 3px solid #2b1d0e; border-radius: 10px;
   box-shadow: 0 0 0 4px #7a5a33, 0 0 0 7px #3d2a14, 0 14px 40px rgba(0,0,0,0.55); }
 
 /* Left HUD panel */
