@@ -235,6 +235,17 @@ class BuildableEntity {
         return 0.5 + 0.5 * ratio;
     }
 
+    // v5.31: mirrors upgrade but had no cancelUpgrade, so a breaker aura threw
+    // (and the Cancel button did nothing). Same contract as towers — clear the
+    // upgrade and let the caller refund. Walls and upgraders still override.
+    cancelUpgrade() {
+        if (!this.isUpgrading) return false;
+        this.isUpgrading = false;
+        this.upgradeProgress = 0;
+        if (window.gameScene) window.gameScene.showTowerPopup(this);
+        return true;
+    }
+
     getBuildProgress() {
         if (this.isDestroying) return Math.max(0, 1 - this.destroyProgress);
         return Math.min(1, this.buildProgress);
