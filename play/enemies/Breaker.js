@@ -78,7 +78,9 @@ class Breaker extends Enemy {
             const dy = ent.y - this.y;
             if (dx * dx + dy * dy > radiusSq) continue;
             ent.takeDamage(damage, this);
-            if (ent.isUpgrading && ent.cancelUpgrade()) {
+            // v5.31: only call cancel when the structure actually has one. Spikes stay
+            // skipped above — they are immune, including to upgrade interrupts.
+            if (ent.isUpgrading && typeof ent.cancelUpgrade === 'function' && ent.cancelUpgrade()) {
                 if (window.logManager) window.logManager.log(`! BKR interrupted upgrade of ${getLogId(ent.type)}`, "AI");
             }
         }
