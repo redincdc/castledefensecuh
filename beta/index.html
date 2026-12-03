@@ -232,11 +232,7 @@
         <div class="round-countdown" id="roundCountdown"></div>
     </div>
 
-    <!-- Firebase Web SDK (Enables Web Browser Live Firebase Sync) -->
-    <script defer src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
-    <script defer src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
-    <script defer src="https://www.gstatic.com/firebasejs/10.12.0/firebase-database-compat.js"></script>
-
+    <script src="firebase-config.js?v=5.29"></script>
     <script src="Core.js"></script>
     <script src="GameConfig.js"></script>
     <script src="TextureManager.js"></script>
@@ -301,25 +297,57 @@
                 if (p && p.catch) p.catch(function() {});
             } catch (e) {}
         };
+        window.cdcFeedbackSig = function(payload) {
+            var kind = (payload && (payload.kind || payload.type)) || '';
+            return kind + '|' + String((payload && payload.message) || '').trim();
+        };
+        window.cdcUserFeedback = function(payload) {
+            var kind = payload && (payload.kind || payload.type);
+            return kind === 'bug' || kind === 'idea' || kind === 'USER_REPORT' || kind === 'IDEA';
+        };
         window.cdcSendFeedback = function(payload) {
+            var isUser = window.cdcUserFeedback(payload);
+            try {
+                if (isUser) {
+                    var blockUntil = parseInt(sessionStorage.getItem('cdc_fb_block') || '0', 10);
+                    if (blockUntil && Date.now() < blockUntil) return Promise.resolve({ ok: false, note: 'The report inbox is full for now. Try again later.' });
+                    var sig = window.cdcFeedbackSig(payload);
+                    if (sig && sessionStorage.getItem('cdc_fb_sig') === sig) return Promise.resolve({ ok: false, note: 'That report was already sent from this tab.' });
+                    var last = parseInt(sessionStorage.getItem('cdc_fb_at') || '0', 10);
+                    if (last && Date.now() - last < 20000) return Promise.resolve({ ok: false, note: 'Please wait a moment before sending another report.' });
+                }
+            } catch (e) {}
             if (typeof Android !== 'undefined' && Android.submitFeedback) {
+                try { if (isUser) { sessionStorage.setItem('cdc_fb_at', String(Date.now())); sessionStorage.setItem('cdc_fb_sig', window.cdcFeedbackSig(payload)); } } catch (e2) {}
                 Android.submitFeedback(JSON.stringify(payload));
-                return;
+                return Promise.resolve({ ok: true, via: 'android' });
             }
             try { setTimeout(function() { window.cdcMirrorFeedback(payload); }, 0); } catch (e) {}
-            fetch("https://formspree.io/f/mkjwjbog", {
+            return fetch("https://formspree.io/f/mkjwjbog", {
                 method: "POST",
                 headers: { "Content-Type": "application/json", "Accept": "application/json" },
                 body: JSON.stringify(payload)
             }).then(function(res) {
-                if (window.GameLogger) GameLogger.info("Web bug report sent to Formspree (Status " + res.status + ")");
+                var ok = res.ok;
+                if (!ok && (res.status === 429 || res.status === 403 || res.status === 402)) {
+                    try { sessionStorage.setItem('cdc_fb_block', String(Date.now() + 30 * 60 * 1000)); } catch (e) {}
+                    return { ok: false, status: res.status, note: 'The report inbox is full for now. Try again later.' };
+                }
+                if (ok && isUser) {
+                    try { sessionStorage.setItem('cdc_fb_at', String(Date.now())); sessionStorage.setItem('cdc_fb_sig', window.cdcFeedbackSig(payload)); } catch (e) {}
+                }
+                if (window.GameLogger) {
+                    if (ok) GameLogger.info("Web bug report sent to Formspree (Status " + res.status + ")");
+                    else GameLogger.warn("Web bug report rejected (Status " + res.status + ")");
+                }
+                return { ok: ok, status: res.status, note: ok ? '' : 'Could not send. Check your connection and try again.' };
             }).catch(function(err) {
                 if (window.GameLogger) GameLogger.warn("Web bug report fetch failed: " + err);
+                return { ok: false, note: 'Could not send. Check your connection and try again.' };
             });
         };
         window.cdcReportCrash = function(type, message, extra) {
             if (window._cdcCrashSent) return;
-            window._cdcCrashSent = true;
             var payload;
             if (window.gameScene && typeof window.gameScene._getReportContext === 'function') {
                 payload = window.gameScene._getReportContext(type, message || '');
@@ -343,6 +371,12 @@
                     if (k !== 'message' && k !== '_subject' && k !== 'type') payload[k] = extra[k];
                 });
             }
+            try {
+                var crashKey = 'cdc_crash|' + String(payload.message || '').slice(0, 160) + '|' + (payload.file || '') + '|' + (payload.line || '');
+                if (sessionStorage.getItem(crashKey)) { window._cdcCrashSent = true; return; }
+                sessionStorage.setItem(crashKey, '1');
+            } catch (e) {}
+            window._cdcCrashSent = true;
             window.cdcSendFeedback(payload);
         };
         window.onerror = function(msg, url, line, col, error) {

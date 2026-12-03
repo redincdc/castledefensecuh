@@ -2586,27 +2586,31 @@ class GameScene {
     }
     closeSettingsMenu() { document.getElementById('settingsPopup').style.display = 'none'; }
     initWebFirebase() {
-        if (typeof firebase !== 'undefined' && !this._firebaseWebInit) {
+        if (this._fbReady) return Promise.resolve(true);
+        if (this._fbPromise) return this._fbPromise;
+        const cfg = (typeof window.cdcFirebaseConfig === 'function') ? window.cdcFirebaseConfig() : null;
+        if (!cfg || typeof window.cdcLoadFirebaseSdk !== 'function') {
+            this._fbPromise = Promise.resolve(false);
+            return this._fbPromise;
+        }
+        this._fbPromise = window.cdcLoadFirebaseSdk().then(ok => {
+            if (!ok || typeof firebase === 'undefined') return false;
             try {
-                const firebaseConfig = {
-                    apiKey: "AIzaSyD_p7_ypHcSG1TVjIoglSw6hwwXPSue1Do",
-                    authDomain: "castle-defense-cuh.firebaseapp.com",
-                    databaseURL: "https://castle-defense-cuh-default-rtdb.firebaseio.com",
-                    projectId: "castle-defense-cuh",
-                    storageBucket: "castle-defense-cuh.firebasestorage.app",
-                    appId: "1:278473810690:web:castledefense"
-                };
-                if (!firebase.apps.length) {
-                    firebase.initializeApp(firebaseConfig);
-                }
+                if (!firebase.apps.length) firebase.initializeApp(cfg);
                 firebase.auth().signInAnonymously().catch(err => {
                     console.warn("Firebase Web Auth:", err);
                 });
-                this._firebaseWebInit = true;
+                this._fbReady = true;
+                return true;
             } catch (e) {
                 console.warn("Firebase Web Init error:", e);
+                return false;
             }
-        }
+        }).catch(e => {
+            console.warn("Firebase Web Init error:", e);
+            return false;
+        });
+        return this._fbPromise;
     }
 
     openLeaderboard() {
@@ -2625,10 +2629,12 @@ class GameScene {
             if (stored) localScores = JSON.parse(stored);
         } catch (e) {}
 
+        const showLocal = () => { if (window.onScoresFetched) window.onScoresFetched(localScores); };
         if (typeof Android !== 'undefined' && Android.fetchGlobalScores) {
             Android.fetchGlobalScores();
-        } else if (typeof firebase !== 'undefined' && firebase.database) {
-            this.initWebFirebase();
+        } else {
+            this.initWebFirebase().then(ok => {
+            if (!ok || typeof firebase === 'undefined' || !firebase.database) { showLocal(); return; }
             firebase.database().ref("leaderboard_beta").orderByChild("seconds").limitToLast(50).once("value", snapshot => {
                 const scores = [];
                 snapshot.forEach(child => {
@@ -2645,11 +2651,16 @@ class GameScene {
                 if (window.onScoresFetched) window.onScoresFetched(merged);
             }, err => {
                 console.warn("Firebase Web Fetch Error:", err);
-                if (window.onScoresFetched) window.onScoresFetched(localScores);
+                showLocal();
             });
-        } else {
-            if (window.onScoresFetched) window.onScoresFetched(localScores);
+            });
         }
+    }
+
+    _escapeHtml(value) {
+        return String(value == null ? '' : value).replace(/[&<>"']/g, ch => (
+            { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]
+        ));
     }
 
     _mergeScores(remoteScores, localScores) {
@@ -2808,10 +2819,10 @@ class GameScene {
             list.innerHTML = scores.map((s, i) => `
                 <div class="leaderboard-entry">
                     <div class="leaderboard-rank">#${i + 1}</div>
-                    <div class="leaderboard-name">${s.player || 'Anonymous'}</div>
+                    <div class="leaderboard-name">${this._escapeHtml(s.player || 'Anonymous')}</div>
                     <div class="leaderboard-score">
-                        <b>Round ${s.rounds || 1}</b>
-                        <span>${this._formatTime(s.seconds || 0)}</span>
+                        <b>Round ${Number(s.rounds || 1)}</b>
+                        <span>${this._formatTime(Number(s.seconds || 0))}</span>
                     </div>
                 </div>
             `).join('');
@@ -3099,8 +3110,8 @@ class GameScene {
 
     _sendFeedback(payload) {
         if (typeof window.cdcSendFeedback === 'function') {
-            window.cdcSendFeedback(payload);
-            return;
+            const result = window.cdcSendFeedback(payload);
+            return (result && typeof result.then === 'function') ? result : Promise.resolve({ ok: true });
         }
         if (typeof Android !== 'undefined' && Android.submitFeedback) {
             Android.submitFeedback(JSON.stringify(payload));
@@ -3122,22 +3133,23 @@ class GameScene {
         const overlay = document.getElementById('bugModalOverlay');
         const msg = document.getElementById('bugMessage');
         const loader = document.getElementById('bugLoader');
-        if (!msg || !msg.value.trim()) return;
-
+        if (!msg || !msg.value.trim() || this._feedbackBusy) return;
+        this._feedbackBusy = true;
         if (loader) loader.style.display = 'flex';
 
         const isIdea = this._feedbackKind === 'idea';
         const payload = this._getReportContext(isIdea ? 'IDEA' : 'USER_REPORT', msg.value.trim());
         payload.kind = isIdea ? 'idea' : 'bug';
         if (isIdea) payload._subject = 'CDC Idea – L' + (payload.level || '?');
-        this._sendFeedback(payload);
-        GameLogger.info('Bug report submitted (' + payload.platform + ').');
-
-        setTimeout(() => {
+        const finish = (ok) => {
+            this._feedbackBusy = false;
             if (loader) loader.style.display = 'none';
+            if (!ok) return;
             if (overlay) overlay.style.display = 'none';
             msg.value = '';
-        }, 1500);
+            GameLogger.info('Bug report submitted (' + payload.platform + ').');
+        };
+        Promise.resolve(this._sendFeedback(payload)).then(res => finish(!!(res && res.ok))).catch(() => finish(false));
     }
 
     autoSubmitError(errorMsg) {
@@ -3188,28 +3200,39 @@ class GameScene {
         // Always save a local copy immediately so user score appears on leaderboard
         this._saveLocalStorageScore(payload, rounds, seconds);
 
+        const finishScore = () => { if (window.onScoreSubmitSuccess) window.onScoreSubmitSuccess(); };
         if (typeof Android !== 'undefined' && Android.submitGlobalScore) {
             Android.submitGlobalScore(JSON.stringify(payload));
-        } else if (typeof firebase !== 'undefined' && firebase.database) {
-            this.initWebFirebase();
-            const user = firebase.auth().currentUser;
-            const uid = user ? user.uid : ("web_" + Date.now());
-
-            firebase.database().ref("leaderboard_beta/" + uid).set({
-                player: payload.player,
-                rounds: rounds,
-                seconds: seconds,
-                timestamp: firebase.database.ServerValue.TIMESTAMP
-            }).then(() => {
-                if (window.onScoreSubmitSuccess) window.onScoreSubmitSuccess();
-            }).catch(err => {
-                console.warn("Firebase Web Submit Error:", err);
-                if (window.onScoreSubmitSuccess) window.onScoreSubmitSuccess();
-            });
         } else {
-            setTimeout(() => {
-                if (window.onScoreSubmitSuccess) window.onScoreSubmitSuccess();
-            }, 250);
+            this.initWebFirebase().then(ok => {
+                if (!ok || typeof firebase === 'undefined' || !firebase.database) { finishScore(); return; }
+                const write = (uid) => {
+                    firebase.database().ref("leaderboard_beta/" + uid).set({
+                        player: payload.player,
+                        rounds: rounds,
+                        seconds: seconds,
+                        timestamp: firebase.database.ServerValue.TIMESTAMP
+                    }).then(finishScore).catch(err => {
+                        console.warn("Firebase Web Submit Error:", err);
+                        finishScore();
+                    });
+                };
+                const user = firebase.auth().currentUser;
+                if (user) { write(user.uid); return; }
+                let settled = false;
+                const unsub = firebase.auth().onAuthStateChanged(u => {
+                    if (!u || settled) return;
+                    settled = true;
+                    try { unsub(); } catch (e) {}
+                    write(u.uid);
+                });
+                setTimeout(() => {
+                    if (settled) return;
+                    settled = true;
+                    try { unsub(); } catch (e) {}
+                    finishScore();
+                }, 4000);
+            });
         }
 
         const area = document.getElementById('scoreSubmissionArea');

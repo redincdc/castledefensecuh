@@ -138,11 +138,14 @@ class GridSystem {
     getStructureAtTile(tile) {
         if (!tile || !window.gameScene) return null;
         const s = window.gameScene;
-        const structures = [].concat(s.towers, s.walls, s.mirrors, s.spikes, s.Lilypads);
-        for (let i = 0; i < structures.length; i++) {
-            const ent = structures[i];
-            const eTile = this.getTileAtPosition(ent.x, ent.y);
-            if (eTile === tile) return ent;
+        return this._structureOn(s.towers, tile) || this._structureOn(s.walls, tile) || this._structureOn(s.mirrors, tile) || this._structureOn(s.spikes, tile) || this._structureOn(s.Lilypads, tile);
+    }
+
+    _structureOn(arr, tile) {
+        if (!arr) return null;
+        for (let i = 0; i < arr.length; i++) {
+            const ent = arr[i];
+            if (this.getTileAtPosition(ent.x, ent.y) === tile) return ent;
         }
         return null;
     }
@@ -171,7 +174,45 @@ class GridSystem {
         delete this.lilypadMap[this.pathFinder.keyOf(tile)];
     }
 
+    beginPathCache() {
+        this._pathCacheOn = true;
+        this._occCache = Object.create(null);
+        this._pathTileCache = Object.create(null);
+    }
+
+    endPathCache() {
+        this._pathCacheOn = false;
+        this._occCache = null;
+        this._pathTileCache = null;
+    }
+
+    _occCacheKey(enemySpecial) {
+        let drown = 0, pads = 0;
+        const d = this.drowningCounts;
+        if (d) { for (const k in d) drown += (d[k] | 0); }
+        const lp = this.lilypadMap;
+        if (lp) {
+            for (const k in lp) {
+                const e = lp[k];
+                if (e && e.isBuilt && !e.isDestroying) pads++;
+            }
+        }
+        return (enemySpecial || 'normal') + ':' + drown + ':' + pads;
+    }
+
     buildEnemyOccupiedSet(towers, walls, enemySpecial) {
+        if (this._pathCacheOn && this._occCache) {
+            const ck = this._occCacheKey(enemySpecial);
+            const hit = this._occCache[ck];
+            if (hit) return hit;
+            const built = this._buildOccupiedUncached(towers, walls, enemySpecial);
+            this._occCache[ck] = built;
+            return built;
+        }
+        return this._buildOccupiedUncached(towers, walls, enemySpecial);
+    }
+
+    _buildOccupiedUncached(towers, walls, enemySpecial) {
         const occupied = {};
         const rows = GameConfig.Grid.rows;
         const cols = GameConfig.Grid.columns;
@@ -239,13 +280,34 @@ class GridSystem {
         const endPos = { x: this.tiles[this.castleRow][this.castleCol].x + ts, y: this.tiles[this.castleRow][this.castleCol].y + ts };
         if (enemySpecial === 'fly') return [{ x: enemyX, y: enemyY }, endPos];
         const occupied = this.buildEnemyOccupiedSet(towers, walls, enemySpecial), enemyTile = this.getTileAtPosition(enemyX, enemyY);
-        if (enemyTile) delete occupied[this.pathFinder.keyOf(enemyTile)];
+        // v5.29: enemies standing on the same tile share one path for this frame. Callers mutate the array, so hand back a copy.
+        let cacheKey = null;
+        if (this._pathCacheOn && this._pathTileCache && enemyTile) {
+            cacheKey = (raw ? 'r:' : 's:') + (enemySpecial || 'normal') + ':' + enemyTile.row + ':' + enemyTile.col;
+            const hit = this._pathTileCache[cacheKey];
+            if (hit) return hit.slice();
+        }
+        let tileKey, had;
+        if (enemyTile) {
+            tileKey = this.pathFinder.keyOf(enemyTile);
+            had = occupied[tileKey];
+            if (had) delete occupied[tileKey];
+        }
         // v5.21: raw = tile-center to tile-center path (no corner-cutting smoothing); used to unstick big bodies
         this.pathFinder._raw = !!raw;
         let pathTiles;
         try { pathTiles = preferFewTurns ? this.pathFinder.findLowTurnPath({ x: enemyX, y: enemyY }, endPos, occupied, enemySpecial) : this.pathFinder.findPath({ x: enemyX, y: enemyY }, endPos, occupied, enemySpecial); }
-        finally { this.pathFinder._raw = false; }
-        return pathTiles ? this.tilesToCoords(pathTiles) : null;
+        finally {
+            this.pathFinder._raw = false;
+            if (had) occupied[tileKey] = had;
+        }
+        if (!pathTiles) return null;
+        const coords = this.tilesToCoords(pathTiles);
+        if (cacheKey) {
+            this._pathTileCache[cacheKey] = coords;
+            return coords.slice();
+        }
+        return coords;
     }
 
     getStraightPath() {
