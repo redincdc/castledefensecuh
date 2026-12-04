@@ -304,9 +304,14 @@ class Tower extends BuildableEntity {
                 }
             } else this.rotation = targetAngle;
             const interval = (this.fireRate / this.getPerformanceFactor());
-            while (aimed && currentTime - this.lastShotTime >= interval) {
+            // v5.32 catch-up cap
+            if (!(interval > 0)) this.lastShotTime = currentTime;
+            else if (currentTime - this.lastShotTime > interval * Tower.MAX_CATCHUP_SHOTS) this.lastShotTime = currentTime - interval;
+            let shots = 0;
+            while (aimed && interval > 0 && currentTime - this.lastShotTime >= interval) {
                 this.shoot(scene);
                 this.lastShotTime += interval;
+                if (++shots >= Tower.MAX_CATCHUP_SHOTS) { this.lastShotTime = currentTime; break; }
             }
             if (!aimed) this.stopFiringSound(scene);
         } else this.stopFiringSound(scene);
@@ -317,8 +322,13 @@ class Tower extends BuildableEntity {
         if (Date.now() - this.lastZapTime >= 120) this.zappedEnemies = [];
 
         const interval = this.shockInterval;
-        while (currentTime - this.lastShockTime >= interval) {
+        // v5.32 stale-timer
+        if (!(interval > 0)) this.lastShockTime = currentTime;
+        else if (currentTime - this.lastShockTime > interval * Tower.MAX_CATCHUP_SHOTS) this.lastShockTime = currentTime - interval;
+        let shocks = 0;
+        while (interval > 0 && currentTime - this.lastShockTime >= interval) {
             this.lastShockTime += interval;
+            if (++shocks > Tower.MAX_CATCHUP_SHOTS) { this.lastShockTime = currentTime; break; }
             const candidates = scene._getNearbyEnemies ? scene._getNearbyEnemies(this.x, this.y, this.range) : enemies;
             this.zappedEnemies = [];
             const rangeSq = this.range * this.range;
@@ -1532,3 +1542,4 @@ class Tower extends BuildableEntity {
 
 // v5.22: burst/cooldown timings (ms) for always-on weapons
 Tower.BURST = { flame: { on: 2200, off: 1300 }, laser: { on: 2400, off: 1600 } };
+Tower.MAX_CATCHUP_SHOTS = 10;
