@@ -6,8 +6,6 @@ class GameScene {
         window.gameScene = this;
         window.game = this;
 
-        // Testing reset on boot removed so level progression actually saves!
-        localStorage.removeItem('td_saved_game');
 
         try {
             this.canvas = canvas;
@@ -1926,6 +1924,7 @@ class GameScene {
     }
 
     completeLevelVictory() {
+        this.clearLevelSave(); // v5.33: level ended (win)
         this.gameStateManager.isPlaying = false;
         if (this._rafId) cancelAnimationFrame(this._rafId);
 
@@ -2982,6 +2981,8 @@ class GameScene {
             waterEnabled: this.waterEnabled,
             placementUpgrades: this.gameStateManager.placementUpgrades,
             realTimeSurvived: this.realTimeSurvived,
+            selectedLevel: this.selectedLevel || 1, // v5.33: so Continue resumes the same level
+            portalCol: this.gridSystem.portalCol, // v5.33: the portal is placed at random on every start()
             castle: { row: this.gridSystem.castleRow, col: this.gridSystem.castleCol },
             entities: [
                 ...this.towers.map(t => ({ type: t.type, x: t.x, y: t.y, lvl: t.upgradeLevel })),
@@ -3000,6 +3001,7 @@ class GameScene {
 
         try {
             const data = JSON.parse(json);
+            if (Number.isInteger(data.selectedLevel) && data.selectedLevel >= 1 && data.selectedLevel !== 99) this.selectedLevel = data.selectedLevel; // v5.33
             this.start(); // Reset everything first
 
             // Overwrite state
@@ -3011,6 +3013,12 @@ class GameScene {
             this.gameStateManager.placementUpgrades = data.placementUpgrades || {};
             this.realTimeSurvived = data.realTimeSurvived || 0;
 
+            // Restore portal position (v5.33)
+            if (Number.isInteger(data.portalCol) && this.gridSystem.tiles[0][data.portalCol] && data.portalCol !== this.gridSystem.portalCol) {
+                const oldP = this.gridSystem.tiles[0][this.gridSystem.portalCol]; if (oldP) oldP.reserved = false;
+                this.gridSystem.portalCol = data.portalCol; const newP = this.gridSystem.tiles[0][data.portalCol]; newP.reserved = true;
+                const pts = GameConfig.Grid.tileSize; this.portal = new Portal(newP.x + pts / 2, newP.y + pts / 2);
+            }
             // Restore Castle
             const cTile = this.gridSystem.tiles[data.castle.row][data.castle.col];
             if (cTile) {
@@ -3019,8 +3027,10 @@ class GameScene {
                 this.placementMode = false;
             }
 
-            // Restore Entities
+            // Restore Entities. v5.33: re-placing must not charge gold or hit build cooldowns, so saved structures always come back
+            this.gameStateManager.gold = 1e9;
             data.entities.forEach(ent => {
+                this.buildCooldowns = {};
                 const tile = this.gridSystem.getTileAtPosition(ent.x, ent.y);
                 if (!tile) return;
 
@@ -3047,6 +3057,8 @@ class GameScene {
             });
 
             this.selectedTowerType = null;
+            this.gameStateManager.gold = data.gold;
+            if (this.updateEnemyPaths) this.updateEnemyPaths();
             this.gameStateManager.notify('goldChanged', this.gameStateManager.gold);
             this.gameStateManager.notify('roundChanged', this.gameStateManager.round);
             this.gameStateManager.notify('castleHealthChanged', this.gameStateManager.castleHealth);
@@ -3057,7 +3069,23 @@ class GameScene {
             this.start();
         }
     }
+    // v5.33: level save (td_saved_game). Shown as Continue on the main menu; cleared when the level ends or a new game starts.
+    readLevelSave() {
+        try {
+            const d = JSON.parse(localStorage.getItem('td_saved_game') || 'null');
+            return (d && typeof d === 'object' && isFinite(d.gold) && Number.isInteger(d.round) && d.castle && Array.isArray(d.entities)) ? d : null;
+        } catch (e) { return null; }
+    }
+    clearLevelSave() {
+        try { localStorage.removeItem('td_saved_game'); } catch (e) {}
+        this.refreshContinueButton();
+    }
+    refreshContinueButton() {
+        const btn = document.getElementById('continueBtn');
+        if (btn) btn.style.display = this.readLevelSave() ? '' : 'none';
+    }
     restart() {
+        if (this.selectedLevel !== 99) this.clearLevelSave();
         this.start();
         GameLogger.info("Game Restarted (Immediate)");
     }
@@ -3069,6 +3097,7 @@ class GameScene {
         if (globalBadge) globalBadge.style.display = 'flex';
 
         this.updateGlobalGoldDisplay();
+        this.refreshContinueButton();
 
         // Statically render the custom 3-tower castle icon
         this.renderMainMenuCastleIcon();
@@ -3115,6 +3144,7 @@ class GameScene {
     }
 
     showGameOver() {
+        if (this.selectedLevel !== 99) this.clearLevelSave(); // v5.33: level ended (lose)
         GameLogger.info("Entering showGameOver()");
         this.deselectTower();
         if (this.soundManager) this.soundManager.fadeOutMusic(1500, true);
