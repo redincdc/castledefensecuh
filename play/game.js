@@ -174,6 +174,8 @@ class GameScene {
 
         document.addEventListener('keydown', (e) => {
             if (e.key !== 'Escape') return;
+            const support = document.getElementById('supportModalOverlay');
+            if (support && support.style.display === 'flex') { this.closeSupportModal(); return; }
             const bug = document.getElementById('bugModalOverlay');
             if (bug && bug.style.display === 'flex') { bug.style.display = 'none'; return; }
             const confirmOv = document.getElementById('confirmModalOverlay');
@@ -214,6 +216,9 @@ class GameScene {
         this.gameStateManager.on('roundChanged', round => { if (this._el.round) this._el.round.textContent = round; });
         this.gameStateManager.on('castleHealthChanged', health => { if (this._el.castleHealth) this._el.castleHealth.textContent = Math.round(health); });
         this.gameStateManager.on('gameOver', () => { if (this.soundManager) this.soundManager.playCastleDeath(); this.showGameOver(); });
+
+        // v5.35: Support the Dev (Google Play Billing in-app tips)
+        this._initSupportTips();
 
         // Ad Callbacks
         window.onAdClosed = () => {
@@ -1399,7 +1404,7 @@ class GameScene {
     }
 
     _hideAllOverlays() {
-        ['towerPopup', 'settingsPopup', 'leaderboardPopup', 'gameOverScreen', 'pauseMenu', 'waterPopup', 'confirmModalOverlay', 'levelSelectScreen', 'levelCompleteScreen', 'mockAdOverlay'].forEach(id => {
+        ['towerPopup', 'settingsPopup', 'leaderboardPopup', 'gameOverScreen', 'pauseMenu', 'waterPopup', 'confirmModalOverlay', 'supportModalOverlay', 'levelSelectScreen', 'levelCompleteScreen', 'mockAdOverlay'].forEach(id => {
             const el = document.getElementById(id);
             if (el) el.style.display = 'none';
         });
@@ -3204,6 +3209,180 @@ class GameScene {
         if (post) post.style.display = 'none';
 
         screen.style.display = 'flex';
+    }
+
+    _hasNativeTipBilling() {
+        return typeof Android !== 'undefined' && typeof Android.launchTipPurchase === 'function';
+    }
+
+    _initSupportTips() {
+        const hasBilling = this._hasNativeTipBilling();
+        // Outside the Android app, hide the Support buttons rather than leaving a broken web link.
+        ['donateMenuBtn', 'donateGameOverBtn', 'donateLevelCompleteBtn'].forEach(id => {
+            const btn = document.getElementById(id);
+            if (!btn) return;
+            if (!hasBilling) {
+                btn.style.display = 'none';
+                btn.setAttribute('hidden', '');
+            } else {
+                btn.style.display = '';
+                btn.removeAttribute('hidden');
+            }
+        });
+
+        const overlay = document.getElementById('supportModalOverlay');
+        if (overlay && !overlay._supportBound) {
+            overlay._supportBound = true;
+            overlay.addEventListener('click', (e) => {
+                if (e.target === overlay) this.closeSupportModal();
+            });
+            const closeBtn = document.getElementById('closeSupportBtn');
+            if (closeBtn) closeBtn.addEventListener('click', () => this.closeSupportModal());
+            overlay.querySelectorAll('.btn-tip-tier').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    if (this.soundManager) this.soundManager.playButtonClick();
+                    const productId = btn.getAttribute('data-product-id');
+                    if (productId) this.startTipPurchase(productId);
+                });
+            });
+        }
+
+        window.onTipProductsLoaded = (productsJson) => {
+            this._applyTipProducts(productsJson);
+        };
+
+        window.onTipPurchaseResult = (status, productId, message) => {
+            this._handleTipPurchaseResult(status, productId, message);
+        };
+
+        if (hasBilling && typeof Android.getTipProducts === 'function') {
+            try {
+                this._applyTipProducts(Android.getTipProducts());
+            } catch (e) {}
+        }
+    }
+
+    _applyTipProducts(productsJson) {
+        try {
+            const items = typeof productsJson === 'string' ? JSON.parse(productsJson) : productsJson;
+            if (!Array.isArray(items)) return;
+            items.forEach(item => {
+                if (!item || !item.id) return;
+                const priceEl = document.getElementById('tipPrice_' + item.id);
+                if (priceEl && item.price) priceEl.textContent = item.price;
+            });
+        } catch (e) {
+            GameLogger.warn('Failed to parse tip products: ' + e);
+        }
+    }
+
+    _setTipButtonsDisabled(disabled) {
+        const overlay = document.getElementById('supportModalOverlay');
+        if (!overlay) return;
+        overlay.querySelectorAll('.btn-tip-tier').forEach(btn => {
+            btn.disabled = !!disabled;
+        });
+    }
+
+    openSupportModal() {
+        this.deselectTower();
+        const overlay = document.getElementById('supportModalOverlay');
+        if (!overlay) return;
+        const statusEl = document.getElementById('supportStatus');
+        const tiersEl = document.getElementById('supportTiers');
+        const subtitleEl = document.getElementById('supportModalSubtitle');
+        if (statusEl) {
+            statusEl.textContent = '';
+            statusEl.className = 'support-status';
+        }
+        this._setTipButtonsDisabled(false);
+
+        if (this._hasNativeTipBilling()) {
+            if (tiersEl) tiersEl.style.display = 'flex';
+            if (subtitleEl) subtitleEl.textContent = 'Enjoying Castle Defense Cuh? Leave an optional tip to help fuel future updates!';
+            try {
+                if (typeof Android.isBillingSupported === 'function') Android.isBillingSupported();
+                if (typeof Android.getTipProducts === 'function') this._applyTipProducts(Android.getTipProducts());
+            } catch (e) {}
+        } else {
+            if (tiersEl) tiersEl.style.display = 'none';
+            if (subtitleEl) subtitleEl.textContent = 'Optional in-app tips are available in the Android app on Google Play.';
+        }
+
+        overlay.style.display = 'flex';
+    }
+
+    closeSupportModal() {
+        const overlay = document.getElementById('supportModalOverlay');
+        if (overlay) overlay.style.display = 'none';
+        this._setTipButtonsDisabled(false);
+    }
+
+    startTipPurchase(productId) {
+        const statusEl = document.getElementById('supportStatus');
+        if (!this._hasNativeTipBilling()) {
+            if (statusEl) {
+                statusEl.textContent = 'In-app tips are only available in the Android app on Google Play.';
+                statusEl.className = 'support-status is-error';
+            }
+            return;
+        }
+        this._setTipButtonsDisabled(true);
+        if (statusEl) {
+            statusEl.textContent = 'Opening Google Play...';
+            statusEl.className = 'support-status';
+        }
+        try {
+            Android.launchTipPurchase(productId);
+        } catch (e) {
+            this._setTipButtonsDisabled(false);
+            if (statusEl) {
+                statusEl.textContent = 'Could not start Google Play checkout.';
+                statusEl.className = 'support-status is-error';
+            }
+        }
+    }
+
+    _handleTipPurchaseResult(status, productId, message) {
+        this._setTipButtonsDisabled(false);
+        const statusEl = document.getElementById('supportStatus');
+        if (status === 'success') {
+            const thanks = message || 'Thanks for supporting CDC!';
+            if (statusEl) {
+                statusEl.textContent = '❤️ ' + thanks;
+                statusEl.className = 'support-status is-success';
+            }
+            this.showSupportToast('❤️ Thanks for supporting CDC!');
+            if (typeof Android !== 'undefined' && typeof Android.showToast === 'function') {
+                try { Android.showToast('Thanks for supporting CDC!'); } catch (e) {}
+            }
+            setTimeout(() => this.closeSupportModal(), 1200);
+        } else if (status === 'pending') {
+            if (statusEl) {
+                statusEl.textContent = message || 'Payment is pending — thanks for supporting CDC!';
+                statusEl.className = 'support-status is-success';
+            }
+        } else if (status === 'canceled') {
+            if (statusEl) {
+                statusEl.textContent = '';
+                statusEl.className = 'support-status';
+            }
+        } else {
+            if (statusEl) {
+                statusEl.textContent = message || 'Unable to complete purchase right now.';
+                statusEl.className = 'support-status is-error';
+            }
+        }
+    }
+
+    showSupportToast(msg) {
+        const old = document.querySelector('.support-toast');
+        if (old) old.remove();
+        const toast = document.createElement('div');
+        toast.className = 'support-toast';
+        toast.textContent = msg;
+        document.body.appendChild(toast);
+        setTimeout(() => toast.remove(), 2600);
     }
 
     openBugReport(kind) {
