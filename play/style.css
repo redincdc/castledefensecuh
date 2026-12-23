@@ -1195,6 +1195,68 @@ button {
     border-color: #66BB6A;
 }
 
+/* v5.36: level-select tiles themed by the enemy types in that level.
+   Solid fill for 1 type; hard 45° diagonal bands for 2+ types. Battlefield
+   map/grid drawing is unchanged. */
+.level-btn.enemy-themed {
+    position: relative;
+    overflow: hidden;
+    color: #fff;
+    border-color: #1a1a1a;
+    background-repeat: no-repeat;
+    background-size: 100% 100%;
+}
+
+.level-btn.enemy-themed .level-num {
+    position: relative;
+    z-index: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.35em;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: rgba(0, 0, 0, 0.5);
+    color: #fff;
+    font-weight: 900;
+    line-height: 1.15;
+    text-shadow:
+        -1px -1px 0 #111,
+         1px -1px 0 #111,
+        -1px  1px 0 #111,
+         1px  1px 0 #111;
+}
+
+.level-btn.enemy-themed .level-lock {
+    position: relative;
+    z-index: 1;
+    font-size: 13px;
+    line-height: 1;
+}
+
+.level-btn.locked.enemy-themed::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.42);
+    pointer-events: none;
+    z-index: 0;
+}
+
+.level-btn.unlocked.enemy-themed,
+.level-btn.unlocked.enemy-themed:hover,
+.level-btn.next-in-line.enemy-themed,
+.level-btn.next-in-line.enemy-themed:hover {
+    color: #fff;
+    border-color: #111;
+}
+
+.level-btn.unlocked.enemy-themed:hover,
+.level-btn.next-in-line.enemy-themed:hover {
+    transform: scale(1.08);
+    filter: brightness(1.08);
+}
+
 .locked-world-card {
     display: flex;
     flex-direction: column;
