@@ -470,12 +470,16 @@ class GameScene {
                 const btn = document.createElement('button');
                 const isUnlocked = lvl <= maxUnlocked;
 
-                btn.className = `level-btn ${isUnlocked ? 'unlocked' : 'locked'}`;
+                btn.className = `level-btn ${isUnlocked ? 'unlocked' : 'locked'} enemy-themed`;
+                const enemyTypes = this.getLevelEnemyTypes(lvl);
+                btn.style.background = this.enemyThemeBackground(enemyTypes);
+                btn.dataset.enemyTypes = enemyTypes.join(',');
+                btn.title = enemyTypes.join(' + ');
 
                 if (isUnlocked) {
-                    btn.textContent = lvl;
+                    btn.innerHTML = `<span class="level-num">${lvl}</span>`;
                 } else {
-                    btn.innerHTML = `<span style="font-size:12px; color:#888;">${lvl}</span><br><span style="font-size:13px;">🔒</span>`;
+                    btn.innerHTML = `<span class="level-num">${lvl}</span><span class="level-lock">🔒</span>`;
                 }
 
                 btn.onclick = () => {
@@ -2019,27 +2023,9 @@ class GameScene {
         return 10; // Placeholder: 10 rounds per level
     }
 
-    getRoundComposition(levelOrRound, roundOrCountMult, maybeCountMult = 1.0) {
-        let level = 1;
-        let round = 1;
-        let countMult = 1.0;
-
-        if (arguments.length >= 3 || (typeof roundOrCountMult === 'number' && maybeCountMult !== undefined)) {
-            level = levelOrRound || 1;
-            round = roundOrCountMult || 1;
-            countMult = maybeCountMult || 1.0;
-        } else {
-            level = this.selectedLevel || 1;
-            round = levelOrRound || 1;
-            countMult = roundOrCountMult || 1.0;
-        }
-
-        // v5.20: Endless mode (level 99) builds its own mixed waves (see Modes.js)
-        if (level === 99 && this.getEndlessComposition) return this.getEndlessComposition(round, countMult);
-
-        const totalRounds = 10;
-        const isBossRound = (round === totalRounds);
-
+    // Enemy types that spawn in a given Worlds/Tutorial round. Shared by wave
+    // building and the level-select tile theme so the two cannot drift apart.
+    getRoundEnemyTypes(level, round) {
         let types = ['normy'];
         if (level === 1) {
             types = ['normy'];
@@ -2103,6 +2089,66 @@ class GameScene {
         } else {
             types = ['normy'];
         }
+        return types;
+    }
+
+    getLevelEnemyTypes(level) {
+        const totalRounds = this.getTotalRoundsForLevel(level) || 10;
+        const seen = [];
+        const set = new Set();
+        for (let round = 1; round <= totalRounds; round++) {
+            for (const t of this.getRoundEnemyTypes(level, round)) {
+                if (!set.has(t)) {
+                    set.add(t);
+                    seen.push(t);
+                }
+            }
+        }
+        return seen.length ? seen : ['normy'];
+    }
+
+    getEnemyThemeColor(type) {
+        try {
+            const spec = window.textureManager && window.textureManager.getEnemy(type);
+            if (spec && spec.color) return spec.color;
+        } catch (e) {}
+        return '#808080';
+    }
+
+    enemyThemeBackground(types) {
+        const colors = (types && types.length ? types : ['normy']).map(t => this.getEnemyThemeColor(t));
+        if (colors.length === 1) return colors[0];
+        const n = colors.length;
+        const stops = colors.map((c, i) => {
+            const a = ((i * 100) / n).toFixed(4);
+            const b = (((i + 1) * 100) / n).toFixed(4);
+            return `${c} ${a}% ${b}%`;
+        });
+        return `linear-gradient(45deg, ${stops.join(', ')})`;
+    }
+
+    getRoundComposition(levelOrRound, roundOrCountMult, maybeCountMult = 1.0) {
+        let level = 1;
+        let round = 1;
+        let countMult = 1.0;
+
+        if (arguments.length >= 3 || (typeof roundOrCountMult === 'number' && maybeCountMult !== undefined)) {
+            level = levelOrRound || 1;
+            round = roundOrCountMult || 1;
+            countMult = maybeCountMult || 1.0;
+        } else {
+            level = this.selectedLevel || 1;
+            round = levelOrRound || 1;
+            countMult = roundOrCountMult || 1.0;
+        }
+
+        // v5.20: Endless mode (level 99) builds its own mixed waves (see Modes.js)
+        if (level === 99 && this.getEndlessComposition) return this.getEndlessComposition(round, countMult);
+
+        const totalRounds = 10;
+        const isBossRound = (round === totalRounds);
+
+        const types = this.getRoundEnemyTypes(level, round);
 
         const countProgression = [6, 10, 16, 24, 34, 46, 60, 78, 100, 130];
         const l10Counts = [6, 10, 16, 20, 30, 40, 54, 70, 100, 130]; // L10: slightly lighter R4-R8 (first breaker rounds)
