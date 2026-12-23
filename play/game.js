@@ -1924,7 +1924,7 @@ class GameScene {
         const justFinished = this.gameStateManager.round;
         let inter = 2;
         /*AUTOBAL_INTER_START*/
-        const autobalInter = {15:8, 16:2, 17:2, 18:6, 19:6, 20:8, 25:8};
+        const autobalInter = {15:8, 16:2, 17:2, 18:6, 19:6, 20:8, 21:2, 22:6, 23:6, 24:6, 25:8};
         if (this.selectedLevel === 99) inter = this.endlessIntermission ? this.endlessIntermission(justFinished) : 4;
         else if ((this.selectedLevel || 1) === 10 && justFinished <= 3) inter = 10;
         else if (autobalInter[this.selectedLevel || 1] != null) inter = autobalInter[this.selectedLevel || 1];
@@ -2056,20 +2056,20 @@ class GameScene {
             // L12: flyers-only R1-R3; groupie+tank+flyer from R4 so a right-aiming laser can cut packed ground lines.
             types = (round <= 3) ? ['flyer'] : ['groupie', 'tank', 'flyer'];
         } else if (level === 13) {
-            // L13: flyers-only R1-R3; groupie+tank+flyer from R4 (mirror extends the L12 laser line).
-            types = (round <= 3) ? ['flyer'] : ['groupie', 'tank', 'flyer'];
+            // L13: flyers-only R1-R3; splitter+groupie+flyer from R4 (mirror line; rotate off L12 tanks).
+            types = (round <= 3) ? ['flyer'] : ['splitter', 'groupie', 'flyer'];
         } else if (level === 14) {
-            // L14: same groupie+tank+flyer mix as L13 (pre-boss toolkit exam). Good plan buys castle L2 from R9.
-            types = (round <= 3) ? ['flyer'] : ['groupie', 'tank', 'flyer'];
+            // L14: pre-boss toolkit exam. Flyers R1-R3; breaker+tank+flyer from R4. Good plan buys castle L2 from R9.
+            types = (round <= 3) ? ['flyer'] : ['breaker', 'tank', 'flyer'];
         } else if (level === 15) {
             // L15 boss: flyers R1-R5; breaker+flyer R6-R8 (aura exam); speedies join from R9.
             types = (round <= 5) ? ['flyer'] : (round <= 8) ? ['breaker', 'flyer'] : ['breaker', 'speedy', 'flyer'];
         } else if (level === 16) {
-            // L16: post-boss recovery. Flyers R1-R3; groupie+tank+flyer from R4.
-            types = (round <= 3) ? ['flyer'] : ['groupie', 'tank', 'flyer'];
+            // L16: post-boss recovery. Flyers R1-R3; tank+speedy+flyer from R4 (no aura).
+            types = (round <= 3) ? ['flyer'] : ['tank', 'speedy', 'flyer'];
 
         } else if (level === 17) {
-            // L17: splitters join the L16 mix. Flyers R1-R3.
+            // L17: splitters and groupies join. Flyers R1-R3.
             types = (round <= 3) ? ['flyer'] : ['splitter', 'groupie', 'tank', 'flyer'];
 
         } else if (level === 18) {
@@ -2077,12 +2077,24 @@ class GameScene {
             types = (round <= 4) ? ['flyer'] : ['breaker', 'groupie', 'flyer'];
 
         } else if (level === 19) {
-            // L19: pre-L20 exam. Flyers R1-R4; breaker+speedy+flyer from R5.
-            types = (round <= 4) ? ['flyer'] : ['breaker', 'speedy', 'flyer'];
+            // L19: pre-L20 exam. Flyers R1-R4; breaker+speedy+tank+flyer from R5.
+            types = (round <= 4) ? ['flyer'] : ['breaker', 'speedy', 'tank', 'flyer'];
 
         } else if (level === 20) {
-            // L20 boss: flyers R1-R5; breaker+flyer R6-R8; speedies from R9.
-            types = (round <= 5) ? ['flyer'] : (round <= 8) ? ['breaker', 'flyer'] : ['breaker', 'speedy', 'flyer'];
+            // L20 boss: flyers R1-R5; breaker+groupie+flyer R6-R8; speedies from R9.
+            types = (round <= 5) ? ['flyer'] : (round <= 8) ? ['breaker', 'groupie', 'flyer'] : ['breaker', 'speedy', 'groupie', 'flyer'];
+        } else if (level === 21) {
+            // L21: post-boss recovery. Flyers R1-R3; splitter+speedy+groupie+flyer from R4 (no aura).
+            types = (round <= 3) ? ['flyer'] : ['splitter', 'speedy', 'groupie', 'flyer'];
+        } else if (level === 22) {
+            // L22: aura returns with splitters and tanks. Flyers R1-R4; breaker+splitter+tank+flyer from R5.
+            types = (round <= 4) ? ['flyer'] : ['breaker', 'splitter', 'tank', 'flyer'];
+        } else if (level === 23) {
+            // L23: speed + aura + splitters. Flyers R1-R4; breaker+speedy+splitter+flyer from R5.
+            types = (round <= 4) ? ['flyer'] : ['breaker', 'speedy', 'splitter', 'flyer'];
+        } else if (level === 24) {
+            // L24: pre-finale exam. Flyers R1-R5; breaker+splitter+tank+flyer R6-R8; speedies from R9.
+            types = (round <= 5) ? ['flyer'] : (round <= 8) ? ['breaker', 'splitter', 'tank', 'flyer'] : ['breaker', 'speedy', 'splitter', 'tank', 'flyer'];
         } else if (level === 25) {
             // L25 finale: flyers R1-R5; breaker+tank+flyer R6-R8; speedies+groupies from R9.
             types = (round <= 5) ? ['flyer'] : (round <= 8) ? ['breaker', 'tank', 'flyer'] : ['breaker', 'speedy', 'groupie', 'flyer'];
@@ -2153,14 +2165,20 @@ class GameScene {
         const countProgression = [6, 10, 16, 24, 34, 46, 60, 78, 100, 130];
         const l10Counts = [6, 10, 16, 20, 30, 40, 54, 70, 100, 130]; // L10: slightly lighter R4-R8 (first breaker rounds)
         const l15Counts = [6, 10, 16, 24, 34, 18, 26, 32, 32, 24]; // L15 boss: light R6-R8 aura waves; R9-R10 add speedies, R10 all-bosses
-        const l16Counts = [6, 10, 16, 28, 40, 56, 74, 96, 108, 128]; // autobal L16
-        const l19Counts = [6, 10, 16, 24, 34, 28, 36, 44, 36, 29]; // autobal L19
+        const l13Counts = [6, 10, 16, 24, 34, 46, 60, 76, 94, 118]; // L13 splitters: slightly lighter late than default
+        const l14Counts = [6, 10, 16, 20, 30, 40, 52, 66, 84, 100]; // L14: lighter R4-R10 once breakers join
+        const l16Counts = [6, 10, 16, 26, 36, 50, 66, 84, 100, 118]; // L16 recovery: tanks+speedies, no aura
+        const l19Counts = [6, 10, 16, 24, 34, 26, 34, 42, 34, 28]; // autobal L19 (tanks added; keep aura/speedy light)
         const l18Counts = [6, 10, 16, 24, 34, 40, 52, 28, 28, 35]; // autobal L18
         const l17Counts = [6, 10, 16, 24, 34, 46, 60, 54, 53, 69]; // autobal L17
         const l25Counts = [6, 10, 16, 24, 34, 22, 30, 40, 40, 32]; // autobal L25
         const l20Counts = [6, 10, 16, 24, 34, 20, 28, 36, 36, 28]; // autobal L20
+        const l21Counts = [6, 10, 16, 26, 38, 50, 64, 80, 96, 112]; // L21 recovery: no breakers, splitters+speedies+groupies
+        const l22Counts = [6, 10, 16, 24, 34, 32, 42, 50, 44, 36]; // L22: breakers+splitters+tanks
+        const l23Counts = [6, 10, 16, 24, 34, 28, 36, 44, 38, 30]; // L23: breakers+speedies+splitters
+        const l24Counts = [6, 10, 16, 24, 34, 22, 30, 38, 38, 30]; // L24: pre-finale splitters+tanks+aura, between L20 and L25
         /*AUTOBAL_COUNT_PICK*/
-        const autobalCounts = {10:l10Counts, 15:l15Counts, 16:l16Counts, 17: (typeof l17Counts!=='undefined'?l17Counts:null), 18: (typeof l18Counts!=='undefined'?l18Counts:null), 19: (typeof l19Counts!=='undefined'?l19Counts:null), 20: (typeof l20Counts!=='undefined'?l20Counts:null), 21: (typeof l21Counts!=='undefined'?l21Counts:null), 22: (typeof l22Counts!=='undefined'?l22Counts:null), 23: (typeof l23Counts!=='undefined'?l23Counts:null), 24: (typeof l24Counts!=='undefined'?l24Counts:null), 25: (typeof l25Counts!=='undefined'?l25Counts:null)};
+        const autobalCounts = {10:l10Counts, 13:l13Counts, 14:l14Counts, 15:l15Counts, 16:l16Counts, 17: (typeof l17Counts!=='undefined'?l17Counts:null), 18: (typeof l18Counts!=='undefined'?l18Counts:null), 19: (typeof l19Counts!=='undefined'?l19Counts:null), 20: (typeof l20Counts!=='undefined'?l20Counts:null), 21: (typeof l21Counts!=='undefined'?l21Counts:null), 22: (typeof l22Counts!=='undefined'?l22Counts:null), 23: (typeof l23Counts!=='undefined'?l23Counts:null), 24: (typeof l24Counts!=='undefined'?l24Counts:null), 25: (typeof l25Counts!=='undefined'?l25Counts:null)};
         const countCurve = autobalCounts[level] || countProgression;
         const count = Math.round(countCurve[Math.min(9, round - 1)] * countMult);
 
@@ -2338,8 +2356,8 @@ class GameScene {
                 // L25 finale: breaker 1.15, speedy 1.1, flyer 1.3, else 1.2
                 levelHpBonus = Math.pow(type === 'flyer' ? 1.3 : (type === 'breaker' ? 1.15 : (type === 'speedy' ? 1.1 : 1.2)), round - 1);
             } else if (level === 16) {
-                // L16: flyer 1.3, ground 1.2
-                levelHpBonus = Math.pow(type === 'flyer' ? 1.3 : 1.2, round - 1);
+                // L16: flyer 1.3, speedy 1.1, ground 1.2
+                levelHpBonus = Math.pow(type === 'flyer' ? 1.3 : (type === 'speedy' ? 1.1 : 1.2), round - 1);
             } else if (level === 17) {
                 // L17: flyer 1.3, ground 1.2
                 levelHpBonus = Math.pow(type === 'flyer' ? 1.3 : 1.2, round - 1);
@@ -2348,6 +2366,15 @@ class GameScene {
                 levelHpBonus = Math.pow(type === 'flyer' ? 1.3 : (type === 'breaker' ? 1.15 : 1.2), round - 1);
             } else if (level === 19) {
                 // L19: breaker 1.15, speedy 1.1, flyer 1.3
+                levelHpBonus = Math.pow(type === 'flyer' ? 1.3 : (type === 'breaker' ? 1.15 : (type === 'speedy' ? 1.1 : 1.2)), round - 1);
+            } else if (level === 21) {
+                // L21 recovery: flyer 1.3, speedy 1.1, ground 1.2 (no aura)
+                levelHpBonus = Math.pow(type === 'flyer' ? 1.3 : (type === 'speedy' ? 1.1 : 1.2), round - 1);
+            } else if (level === 22) {
+                // L22: breaker 1.15, flyer 1.3, else 1.2
+                levelHpBonus = Math.pow(type === 'flyer' ? 1.3 : (type === 'breaker' ? 1.15 : 1.2), round - 1);
+            } else if (level === 23 || level === 24) {
+                // L23-L24: breaker 1.15, speedy 1.1, flyer 1.3, else 1.2
                 levelHpBonus = Math.pow(type === 'flyer' ? 1.3 : (type === 'breaker' ? 1.15 : (type === 'speedy' ? 1.1 : 1.2)), round - 1);
             } else if (level === 6 || type === 'flyer') {
                 levelHpBonus = Math.pow(1.6, round - 1);
